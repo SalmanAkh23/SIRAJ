@@ -3,6 +3,9 @@
 import Link from "next/link";
 import Navbar from "@/components/navbar";
 import Footer from "@/components/footer";
+import MobileHome from "@/components/mobile/mobile-home";
+import MobileBottomNav from "@/components/mobile/mobile-bottom-nav";
+import { useIsCapacitorAndroid } from "@/lib/platform";
 import { dailyVerse } from "@/data/quran";
 import {
   BookOpen,
@@ -254,8 +257,19 @@ function ShamsaWatermark({ className = "" }: { className?: string }) {
 }
 
 export default function LandingPage() {
+  const { isAndroidApp } = useIsCapacitorAndroid();
+
+  if (isAndroidApp) {
+    return (
+      <div className="min-h-screen bg-background pb-20">
+        <MobileHome showHeader />
+        <MobileBottomNav homeHref="/" />
+      </div>
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-background">
+    <div className="siraj-web-root min-h-screen bg-background">
       <Navbar />
 
       {/* Hero */}

@@ -12,6 +12,7 @@ import {
   searchArbainHadits,
   ARBAIN_METADATA,
 } from "@/data/arbain-nawawi";
+import { apiUrl } from "@/lib/api-url";
 
 export interface HaditsBook {
   slug: string;
@@ -606,9 +607,9 @@ export async function fetchHaditsList(options: {
     // Endpoint internal Next.js atau direct endpoint untuk kitab lain
     const isBrowser = typeof window !== "undefined";
     const requestUrl = isBrowser
-      ? `/api/hadits?book=${bookSlug}&page=${page}&limit=${limit}${
+      ? apiUrl(`/api/hadits?book=${bookSlug}&page=${page}&limit=${limit}${
           category ? `&category=${encodeURIComponent(category)}` : ""
-        }${search ? `&search=${encodeURIComponent(search)}` : ""}`
+        }${search ? `&search=${encodeURIComponent(search)}` : ""}`)
       : `${getHaditsApiBaseUrl()}/hadith/${bookSlug}?page=${page}&limit=${limit}`;
 
     try {
@@ -721,7 +722,7 @@ export async function fetchHaditsDetail(
 
     const isBrowser = typeof window !== "undefined";
     const requestUrl = isBrowser
-      ? `/api/hadits?book=${bookSlug}&number=${hadithNumber}`
+      ? apiUrl(`/api/hadits?book=${bookSlug}&number=${hadithNumber}`)
       : `${getHaditsApiBaseUrl()}/hadith/${bookSlug}/${hadithNumber}`;
 
     try {

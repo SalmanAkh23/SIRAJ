@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { apiUrl } from "@/lib/api-url";
 import { EXAM_QUESTION_COUNT } from "@/data/quiz";
 import type {
   PublicExamQuestion,
   ExamSubmitResponse,
-} from "@/app/api/quiz/route";
+} from "@/lib/quiz-contracts";
 import {
   Trophy,
   CheckCircle2,
@@ -495,7 +496,7 @@ export default function QuizPage() {
     await enterFullscreenSafe();
 
     try {
-      const response = await fetch("/api/quiz", {
+      const response = await fetch(apiUrl("/api/quiz"), {
         method: "GET",
         cache: "no-store",
       });
@@ -568,7 +569,7 @@ export default function QuizPage() {
     setErrorBanner(null);
 
     try {
-      const response = await fetch("/api/quiz", {
+      const response = await fetch(apiUrl("/api/quiz"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

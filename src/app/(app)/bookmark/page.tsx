@@ -6,6 +6,8 @@ import { useBookmarks } from "@/lib/bookmark-context";
 import type { BookmarkType } from "@/lib/bookmark-context";
 import type { BookmarkItem } from "@/data/user";
 import EmptyState from "@/components/empty-state";
+import { useIsCapacitorAndroid } from "@/lib/platform";
+import AndroidBookmarkPage from "@/components/mobile/android-bookmark-page";
 import {
   Bookmark,
   BookOpen,
@@ -71,6 +73,14 @@ function formatDate(date: string) {
 }
 
 export default function BookmarkPage() {
+  const { isAndroidApp } = useIsCapacitorAndroid();
+  if (isAndroidApp) {
+    return <AndroidBookmarkPage />;
+  }
+  return <WebBookmarkPage />;
+}
+
+function WebBookmarkPage() {
   const { bookmarks, remove } = useBookmarks();
   const [tab, setTab] = useState<TabId>("semua");
 
@@ -88,7 +98,7 @@ export default function BookmarkPage() {
   );
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-8 lg:py-10">
+    <div className="siraj-web-root max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-8 lg:py-10">
       <header className="mb-6">
         <h1 className="text-2xl lg:text-3xl font-bold text-text tracking-tight">Disimpan</h1>
         <p className="text-muted mt-1.5 text-sm sm:text-base">

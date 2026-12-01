@@ -1,5 +1,6 @@
 "use client";
 
+import { apiUrl } from "@/lib/api-url";
 import { useMemo, useState, useEffect, useCallback, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import EmptyState from "@/components/empty-state";
@@ -779,7 +780,7 @@ function DoaPageInner() {
       }
 
       try {
-        const res = await fetch(url, {
+        const res = await fetch(apiUrl(url), {
           signal: controller.signal,
           headers: { Accept: "application/json" },
         });

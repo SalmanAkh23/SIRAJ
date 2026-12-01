@@ -38,12 +38,47 @@ Service worker belum digunakan agar jadwal salat, API, dan data akun tidak
 ter-cache secara usang. Saat offline, SIRAJ memberi tahu pengguna bahwa beberapa
 fitur memerlukan koneksi; konten offline belum tersedia.
 
-APK/AAB belum dibuat. Aplikasi Next.js ini memakai API routes dan halaman
-server-rendered, sehingga belum dapat langsung diekspor sebagai aset statis
-untuk dibundel ke Capacitor. Sebelum membuat paket Android dengan web app lokal,
-perlu diputuskan cara memindahkan/menyediakan API dan mengadaptasi halaman
-server-rendered. Alternatif shell WebView yang memuat website Vercel tetap
-bergantung pada internet dan perlu peninjauan autentikasi serta navigasi native.
+## Android dengan Capacitor
+
+Project Android Capacitor menggunakan bundle UI Next.js lokal. Build mobile
+membuat salinan sementara sumber yang sama, mengecualikan Route Handlers API dari
+bundle, dan menghasilkan HTML/CSS/JavaScript statis ke `www/`. Aplikasi Android
+tidak memakai `server.url` dan bukan shortcut ke website. Request API dari
+bundle memakai origin Vercel yang diberikan saat build; Route Handlers tetap
+berjalan di deployment Next.js yang sama. Build website biasa tidak mengaktifkan
+static export dan tetap memakai konfigurasi Next.js/Vercel yang ada.
+
+```bash
+# Buat/update bundle Android dengan origin HTTPS deployment SIRAJ yang aktif
+npm run build:capacitor -- https://your-siraj-deployment.vercel.app
+npx cap sync android
+
+# Buka project native di Android Studio
+npx cap open android
+
+# Atau build/install debug ke emulator/perangkat terhubung
+npx cap run android
+```
+
+Jalankan `npx cap add android` hanya jika folder `android/` belum ada. Untuk
+build debug langsung di Windows: `cd android; .\gradlew.bat assembleDebug`.
+APK debug berada di `android/app/build/outputs/apk/debug/app-debug.apk`.
+Android Studio/Android SDK serta JDK 21 diperlukan untuk build native; project
+ini memakai splash screen dan ikon yang dihasilkan dari `public/logo.png`.
+
+Jadwal salat memakai API Vercel dan kalkulasi lokal yang sudah ada. Doa, hadits,
+dan transkripsi server tetap memakai Route Handlers; rahasia seperti
+`AHMAD_SANUSI_API_KEY`, `GROQ_API_KEY`, dan `OPENAI_API_KEY` tidak masuk ke app
+bundle. Build API Vercel perlu dideploy lebih dulu agar header CORS untuk origin
+native `https://localhost` aktif. Izin lokasi approximate baru diminta bila
+pengguna menekan deteksi lokasi; izin kamera, mikrofon, storage, dan notifikasi
+tidak ditambahkan.
+
+Catatan audit: codebase ini belum memiliki Supabase SDK/integrasi. Login,
+registrasi, dan sesi yang ada masih mock berbasis `localStorage`; Capacitor tidak
+mengubahnya menjadi autentikasi server. Audio adzan juga mengikuti batasan
+browser saat aplikasi berjalan di latar belakang; pemutaran foreground tidak
+menggunakan permission tambahan.
 
 ## Struktur
 

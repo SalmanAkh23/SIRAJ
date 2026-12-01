@@ -5,6 +5,8 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import PageHeader from "@/components/page-header";
 import EmptyState from "@/components/empty-state";
+import { useIsCapacitorAndroid } from "@/lib/platform";
+import AndroidQuranIndex from "@/components/mobile/android-quran-index";
 import {
   fetchChapters,
   fetchJuzs,
@@ -607,6 +609,14 @@ function QuranPageContent() {
 }
 
 export default function QuranPage() {
+  const { isAndroidApp } = useIsCapacitorAndroid();
+  if (isAndroidApp) {
+    return <AndroidQuranIndex />;
+  }
+  return <WebQuranPage />;
+}
+
+function WebQuranPage() {
   return (
     <Suspense
       fallback={

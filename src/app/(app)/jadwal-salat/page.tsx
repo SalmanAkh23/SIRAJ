@@ -1,6 +1,9 @@
 "use client";
 
+import { Capacitor } from "@capacitor/core";
+import { Geolocation } from "@capacitor/geolocation";
 import { useState, useEffect, useMemo } from "react";
+import { apiUrl } from "@/lib/api-url";
 import PageHeader from "@/components/page-header";
 import {
   INDONESIAN_CITIES,
@@ -212,7 +215,7 @@ export default function JadwalSalatPage() {
     async function fetchTimings() {
       try {
         const res = await fetch(
-          `/api/jadwal-salat?city=${encodeURIComponent(selectedCity.id)}&date=${selectedDateKey}`,
+          apiUrl(`/api/jadwal-salat?city=${encodeURIComponent(selectedCity.id)}&date=${selectedDateKey}`),
           { signal: controller.signal }
         );
         if (!res.ok) {
@@ -310,6 +313,47 @@ export default function JadwalSalatPage() {
 
   // Handle Geolocation (GPS)
   const handleDetectLocation = () => {
+    if (Capacitor.isNativePlatform()) {
+      setIsGpsLoading(true);
+      setGpsError(null);
+
+      void (async () => {
+        try {
+          let permission = await Geolocation.checkPermissions();
+          if (permission.coarseLocation !== "granted") {
+            permission = await Geolocation.requestPermissions({
+              permissions: ["coarseLocation"],
+            });
+          }
+          if (permission.coarseLocation !== "granted") {
+            setGpsError("Izin lokasi ditolak. Silakan pilih kota secara manual.");
+            return;
+          }
+
+          const position = await Geolocation.getCurrentPosition({
+            timeout: 10000,
+            enableHighAccuracy: false,
+          });
+          const matchedCity = findClosestCity(
+            position.coords.latitude,
+            position.coords.longitude
+          );
+          handleSelectCity(matchedCity);
+        } catch (error) {
+          const isPermissionError =
+            error instanceof Error && /permission|denied/i.test(error.message);
+          setGpsError(
+            isPermissionError
+              ? "Izin lokasi ditolak. Silakan pilih kota secara manual."
+              : "Gagal mendeteksi lokasi. Silakan pilih kota secara manual."
+          );
+        } finally {
+          setIsGpsLoading(false);
+        }
+      })();
+      return;
+    }
+
     if (typeof window === "undefined" || !navigator.geolocation) {
       setGpsError("Browser Anda tidak mendukung deteksi lokasi otomatis.");
       return;

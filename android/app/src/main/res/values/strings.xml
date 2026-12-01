@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SIRAJ</string>
+    <string name="title_activity_main">SIRAJ</string>
+    <string name="package_name">com.siraj.app</string>
+    <string name="custom_url_scheme">com.siraj.app</string>
+</resources>

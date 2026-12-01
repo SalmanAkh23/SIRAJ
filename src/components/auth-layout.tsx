@@ -9,6 +9,8 @@ import Logo from "@/components/logo";
 import UserAvatar from "@/components/user-avatar";
 import ThemeToggle from "@/components/theme-toggle";
 import AdhanMonitor from "@/components/adhan-monitor";
+import MobileBottomNav from "@/components/mobile/mobile-bottom-nav";
+import { useIsCapacitorAndroid } from "@/lib/platform";
 import {
   Menu,
   LayoutDashboard,
@@ -33,6 +35,10 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
   const pathname = usePathname();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { t } = useLanguage();
+  const { isAndroidApp } = useIsCapacitorAndroid();
+
+  const isQuranReaderRoute =
+    pathname.startsWith("/quran/") && pathname !== "/quran";
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
@@ -57,13 +63,65 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
     return null;
   }
 
+  // Android Capacitor App Shell
+  if (isAndroidApp) {
+    return (
+      <div className="flex min-h-screen bg-background">
+        <AdhanMonitor />
+        <Sidebar mobileOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+
+        <div className="flex-1 flex flex-col min-h-screen min-w-0">
+          {!isQuranReaderRoute && (
+            <header className="lg:hidden sticky top-0 z-30 bg-surface/95 backdrop-blur-sm border-b border-border">
+              <div className="flex items-center justify-between px-4 h-[52px]">
+                <Link
+                  href="/dashboard"
+                  className="flex items-center gap-2 text-primary font-bold text-base tracking-tight"
+                >
+                  <Logo size={25} />
+                  <span>SIRAJ</span>
+                </Link>
+
+                <div className="flex items-center gap-1">
+                  <ThemeToggle compact />
+                  <Link
+                    href="/profile"
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/30"
+                    title={t("common.openProfile")}
+                    aria-label={t("common.openProfile")}
+                  >
+                    <UserAvatar size="sm" rounded="lg" />
+                  </Link>
+                  <button
+                    onClick={() => setSidebarOpen(true)}
+                    className="inline-flex h-10 w-10 items-center justify-center text-muted hover:text-text rounded-xl transition-colors"
+                    aria-label={t("common.menu")}
+                  >
+                    <Menu size={19} />
+                  </button>
+                </div>
+              </div>
+            </header>
+          )}
+
+          <main className={`flex-1 ${isQuranReaderRoute ? "pb-0" : "pb-20"} lg:pb-0`}>
+            {children}
+          </main>
+        </div>
+
+        {!isQuranReaderRoute && <MobileBottomNav homeHref="/dashboard" />}
+      </div>
+    );
+  }
+
+  // Web SIRAJ Shell (Desktop & Mobile Browser Responsive — dipertahankan utuh)
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="siraj-web-root flex min-h-screen bg-background">
       <AdhanMonitor />
       <Sidebar mobileOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
 
       <div className="flex-1 flex flex-col min-h-screen">
-        {/* Mobile Header */}
+        {/* Mobile Header Web */}
         <header className="lg:hidden sticky top-0 z-30 bg-surface/80 backdrop-blur-md border-b border-border">
           <div className="flex items-center justify-between px-4 h-14">
             <button
@@ -96,7 +154,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation Web */}
       <nav
         className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface/95 backdrop-blur-md border-t border-border pb-[env(safe-area-inset-bottom)]"
         aria-label={t("common.mainMenu")}

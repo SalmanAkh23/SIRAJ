@@ -5,6 +5,8 @@ import { useState, useMemo, useEffect, useCallback } from "react";
 import { useAuth } from "@/lib/auth-context";
 import { useBookmarks } from "@/lib/bookmark-context";
 import UserAvatar from "@/components/user-avatar";
+import MobileHome from "@/components/mobile/mobile-home";
+import { useIsCapacitorAndroid } from "@/lib/platform";
 import { dailyVerse } from "@/data/quran";
 import { haditsList } from "@/data/hadits";
 import { doaList } from "@/data/doa";
@@ -84,6 +86,14 @@ const quickAccessItems = [
 ];
 
 export default function DashboardPage() {
+  const { isAndroidApp } = useIsCapacitorAndroid();
+  if (isAndroidApp) {
+    return <MobileHome />;
+  }
+  return <WebDashboardPage />;
+}
+
+function WebDashboardPage() {
   const { user } = useAuth();
   const { bookmarks } = useBookmarks();
 
@@ -174,7 +184,7 @@ export default function DashboardPage() {
   const doa = doaList[0];
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-8 lg:py-10">
+    <div className="siraj-web-root max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-8 lg:py-10">
       {/* 1. Header Section */}
       <header className="mb-8 flex flex-col md:flex-row md:items-end justify-between gap-4">
         <div>

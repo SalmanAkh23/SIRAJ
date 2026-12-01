@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useLanguage } from "@/lib/language-context";
+import { useIsCapacitorAndroid } from "@/lib/platform";
+import AndroidBookPage from "@/components/mobile/android-book-page";
 
 interface BookCard {
   href: string;
@@ -20,6 +22,14 @@ interface BookCard {
 }
 
 export default function BookPage() {
+  const { isAndroidApp } = useIsCapacitorAndroid();
+  if (isAndroidApp) {
+    return <AndroidBookPage />;
+  }
+  return <WebBookPage />;
+}
+
+function WebBookPage() {
   const { t } = useLanguage();
   const cards: BookCard[] = [
     {
@@ -53,7 +63,7 @@ export default function BookPage() {
   ];
 
   return (
-    <div className="relative min-h-full overflow-hidden bg-background">
+    <div className="siraj-web-root relative min-h-full overflow-hidden bg-background">
       <div
         className="absolute inset-x-0 top-0 h-72 pattern-star opacity-[0.025] pattern-fade pointer-events-none"
         aria-hidden="true"

@@ -1,6 +1,7 @@
 "use client";
 
 import { Download, WifiOff, X } from "lucide-react";
+import { Capacitor } from "@capacitor/core";
 import { useEffect, useState } from "react";
 import { useLanguage } from "@/lib/language-context";
 
@@ -87,7 +88,7 @@ export default function PwaExperience() {
         </div>
       )}
 
-      {ready && !installed && (
+      {ready && !installed && !Capacitor.isNativePlatform() && (
         <button
           type="button"
           onClick={installApp}

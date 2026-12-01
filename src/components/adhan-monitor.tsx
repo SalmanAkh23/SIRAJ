@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Volume2 } from "lucide-react";
+import { apiUrl } from "@/lib/api-url";
 import {
   ADHAN_AUDIO_SRC,
   ADHAN_ENABLE_EVENT,
@@ -154,7 +155,7 @@ export default function AdhanMonitor() {
 
       try {
         const response = await fetch(
-          `/api/jadwal-salat?city=${encodeURIComponent(city.id)}&date=${date}`
+          apiUrl(`/api/jadwal-salat?city=${encodeURIComponent(city.id)}&date=${date}`)
         );
         if (!response.ok) {
           throw new Error(`Jadwal salat gagal dimuat (${response.status}).`);

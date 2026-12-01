@@ -69,6 +69,8 @@ html[data-theme="dark"] {
     font-family: var(--font-sans);
     background-color: var(--color-background);
     color: var(--color-text);
+    padding-top: env(safe-area-inset-top, 0px);
+    -webkit-tap-highlight-color: transparent;
     transition: background-color 0.18s ease, color 0.18s ease;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -111,7 +113,7 @@ html[data-theme="dark"] {
     line-height: 2.2;
   }
 
-  /* Bacaan Al-Qur'an (tampilan mushaf) */
+  /* Bacaan Al-Qur'an (tampilan mushaf Web) */
   .quran-arabic {
     font-family: var(--font-quran);
     direction: rtl;
@@ -155,6 +157,45 @@ html[data-theme="dark"] {
     color: var(--color-primary);
     vertical-align: middle;
     unicode-bidi: isolate;
+  }
+
+  /* Penyesuaian pembaca Al-Qur'an khusus Android Capacitor */
+  .android-quran-reader .quran-arabic {
+    text-align: right;
+    line-height: 2.45;
+    word-spacing: 0.04em;
+  }
+
+  .android-quran-reader .quran-arabic--sm {
+    font-size: clamp(1.5rem, 5.2vw, 1.85rem);
+  }
+
+  .android-quran-reader .quran-arabic--md {
+    font-size: clamp(1.75rem, 6.2vw, 2.25rem);
+  }
+
+  .android-quran-reader .quran-arabic--lg {
+    font-size: clamp(2.05rem, 7.2vw, 2.75rem);
+  }
+
+  .android-quran-reader .ayah-marker {
+    box-shadow:
+      inset 0 0 0 2px var(--color-background),
+      inset 0 0 0 3px rgba(214, 184, 120, 0.55);
+    font-size: 0.54em;
+  }
+
+  html[data-theme="dark"] .android-quran-reader .ayah-marker {
+    border-color: var(--color-secondary);
+    color: var(--color-secondary-light);
+    background: radial-gradient(
+      circle at 50% 45%,
+      rgba(214, 184, 120, 0.2),
+      rgba(214, 184, 120, 0.04)
+    );
+    box-shadow:
+      inset 0 0 0 2px var(--color-background),
+      inset 0 0 0 3px rgba(214, 184, 120, 0.45);
   }
 
   .card {
@@ -538,6 +579,10 @@ html[data-theme="dark"] {
     --tw-gradient-to: var(--color-surface) var(--tw-gradient-to-position);
   }
 
+  html[data-platform="android"] .siraj-web-root {
+    display: none;
+  }
+
   .quran-reader[data-reading-mode="true"] {
     max-width: 80rem;
     padding-top: 1.25rem;
@@ -558,6 +603,22 @@ html[data-theme="dark"] {
 
   .quran-reader[data-reading-mode="true"] .quran-arabic {
     line-height: 2.7;
+  }
+
+  .android-quran-reader[data-reading-mode="true"] {
+    max-width: none;
+    padding-top: 0;
+    padding-bottom: 2.5rem;
+  }
+
+  .android-quran-reader[data-reading-mode="true"] .quran-reading-content {
+    padding: 0.5rem 0 1rem;
+    border-color: transparent;
+    background-color: transparent;
+  }
+
+  .android-quran-reader[data-reading-mode="true"] .quran-arabic {
+    line-height: 2.65;
   }
 
   .hadits-reading-panel--active {

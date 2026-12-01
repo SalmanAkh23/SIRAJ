@@ -6,6 +6,7 @@ import { AuthProvider } from "@/lib/auth-context";
 import { BookmarksProvider } from "@/lib/bookmark-context";
 import { ThemeProvider } from "@/lib/theme-context";
 import { LanguageProvider } from "@/lib/language-context";
+import NativeAppBridge from "@/components/native-app-bridge";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -86,7 +87,7 @@ export default function RootLayout({
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "try { var theme = localStorage.getItem('siraj-theme'); if (theme === 'dark') document.documentElement.dataset.theme = 'dark'; var language = localStorage.getItem('siraj-language'); document.documentElement.lang = language === 'en' ? 'en' : 'id'; } catch (error) {}",
+              "try { var theme = localStorage.getItem('siraj-theme'); if (theme === 'dark') document.documentElement.dataset.theme = 'dark'; var language = localStorage.getItem('siraj-language'); document.documentElement.lang = language === 'en' ? 'en' : 'id'; if (window.androidBridge) document.documentElement.dataset.platform = 'android'; } catch (error) {}",
           }}
         />
       </head>
@@ -94,6 +95,7 @@ export default function RootLayout({
         <LanguageProvider>
           <PwaExperience />
           <ThemeProvider>
+            <NativeAppBridge />
             <AuthProvider>
               <BookmarksProvider>{children}</BookmarksProvider>
             </AuthProvider>

@@ -8,6 +8,8 @@ node_modules/
 .next/
 **/.next/
 out/
+.capacitor-build/
+www/
 
 # Production
 

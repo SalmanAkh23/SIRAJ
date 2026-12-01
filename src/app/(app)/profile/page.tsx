@@ -13,7 +13,7 @@ import {
   type QuranLastRead,
   type JuzProgressEntry,
 } from "@/lib/quran-api";
-import type { ExamSubmitResponse } from "@/app/api/quiz/route";
+import type { ExamSubmitResponse } from "@/lib/quiz-contracts";
 import {
   readUserLearningData,
   calculateRealStreak,

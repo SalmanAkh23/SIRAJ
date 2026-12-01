@@ -18,6 +18,9 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    ".capacitor-build/**",
+    "www/**",
+    "android/**",
     "out/**",
     "build/**",
     "next-env.d.ts",
