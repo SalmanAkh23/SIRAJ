@@ -72,13 +72,13 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
         <div className="flex-1 flex flex-col min-h-screen min-w-0">
           {!isQuranReaderRoute && (
-            <header className="lg:hidden sticky top-0 z-30 bg-surface/95 backdrop-blur-sm border-b border-border">
-              <div className="flex items-center justify-between px-4 h-[52px]">
+            <header className="lg:hidden sticky top-0 z-30 bg-surface border-b border-border">
+              <div className="flex items-center justify-between px-4 h-14">
                 <Link
                   href="/dashboard"
                   className="flex items-center gap-2 text-primary font-bold text-base tracking-tight"
                 >
-                  <Logo size={25} />
+                  <Logo size={26} />
                   <span>SIRAJ</span>
                 </Link>
 

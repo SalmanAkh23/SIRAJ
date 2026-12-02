@@ -63,7 +63,7 @@ export default function MobileBottomNav({
 
   return (
     <nav
-      className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface/95 backdrop-blur-sm border-t border-border pb-[env(safe-area-inset-bottom)]"
+      className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface border-t border-border pb-[env(safe-area-inset-bottom)]"
       aria-label={t("common.mainMenu")}
     >
       <div className="grid grid-cols-5">

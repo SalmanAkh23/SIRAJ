@@ -5,8 +5,10 @@ import { useSearchParams } from "next/navigation";
 import PageHeader from "@/components/page-header";
 import EmptyState from "@/components/empty-state";
 import ThemeToggle from "@/components/theme-toggle";
+import HadithAudio, { HadithAudioProvider } from "@/components/hadits-audio";
 import { useBookmarks } from "@/lib/bookmark-context";
 import { recordHaditsRead } from "@/lib/learning-progress";
+import { getHadithAudioUrl, isArbainBookSlug } from "@/lib/hadits-audio";
 import {
   HADITS_BOOKS,
   fetchHaditsList,
@@ -136,6 +138,14 @@ function HaditsCard({
       <p className="text-text leading-relaxed break-words whitespace-pre-wrap flex-1 text-sm sm:text-base mt-2">
         &ldquo;{translation}&rdquo;
       </p>
+
+      {/* Audio Per Hadits (Koleksi Arba'in Nawawi) */}
+      {isArbainBookSlug(hadits.bookSlug) && (
+        <HadithAudio
+          hadithNumber={hadits.number}
+          audioUrl={getHadithAudioUrl(hadits.number, hadits.bookSlug)}
+        />
+      )}
 
       {/* Footer Info: Perawi Sahabat, Sumber Kitab, Action */}
       <div className="mt-5 pt-3.5 border-t border-border space-y-1.5">
@@ -376,6 +386,16 @@ function HaditsDetailModal({
               >
                 {hadits.arab}
               </p>
+            </div>
+          )}
+
+          {/* Audio Hafalan Hadits (Arba'in Nawawi) */}
+          {isArbainBookSlug(hadits.bookSlug) && (
+            <div data-reading-hide>
+              <HadithAudio
+                hadithNumber={hadits.number}
+                audioUrl={getHadithAudioUrl(hadits.number, hadits.bookSlug)}
+              />
             </div>
           )}
 
@@ -896,7 +916,9 @@ export default function HaditsPage() {
         </div>
       }
     >
-      <HaditsPageContent />
+      <HadithAudioProvider>
+        <HaditsPageContent />
+      </HadithAudioProvider>
     </Suspense>
   );
 }
