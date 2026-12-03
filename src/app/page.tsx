@@ -19,15 +19,57 @@ import {
   ChevronRight,
   Sparkles,
   Share2,
+  Library,
+  Compass,
+  Bookmark,
+  HelpCircle,
 } from "lucide-react";
+
+const mainFeatures = [
+  {
+    icon: BookOpen,
+    title: "Al-Qur'an Digital",
+    desc: "114 surah lengkap dengan terjemahan Indonesia, audio murottal, dan pelacak bacaan terakhir.",
+    href: "/quran",
+    cta: "Baca Al-Qur'an",
+  },
+  {
+    icon: Sparkles,
+    title: "Belajar Terstruktur",
+    desc: "Materi Aqidah, Fiqih, Akhlak, Sirah, dan Adab yang ringkas serta mudah diikuti bertahap.",
+    href: "/belajar",
+    cta: "Lihat Materi",
+  },
+  {
+    icon: Library,
+    title: "Book SIRAJ",
+    desc: "Kumpulan bacaan harian: Hadits Arba'in Nawawi, Doa & Dzikir, serta latihan Quiz.",
+    href: "/book",
+    cta: "Buka Book",
+  },
+  {
+    icon: Compass,
+    title: "Jadwal Salat",
+    desc: "Pantau waktu salat wajib harian sesuai kota atau lokasi perangkat secara praktis.",
+    href: "/jadwal-salat",
+    cta: "Cek Jadwal",
+  },
+];
+
+const additionalFeatures = [
+  { icon: Heart, title: "Doa & Dzikir", desc: "Bacaan harian pagi, petang, dan aktivitas.", href: "/doa" },
+  { icon: BookMarked, title: "Hadits Arba'in", desc: "42 hadits pilihan lengkap dengan audio.", href: "/hadits" },
+  { icon: HelpCircle, title: "Quiz Evaluasi", desc: "Uji pemahaman materi Islam yang dipelajari.", href: "/quiz" },
+  { icon: Bookmark, title: "Disimpan", desc: "Kumpulan ayat, doa, dan materi favoritmu.", href: "/bookmark" },
+];
 
 const learningTopics = [
   { icon: BookOpen, title: "Al-Qur'an", desc: "Temukan dan baca ayat-ayat Al-Qur'an.", href: "/quran" },
-  { icon: Heart, title: "Aqidah", desc: "Pelajari dasar-dasar keimanan.", href: "/belajar" },
-  { icon: BookMarked, title: "Fiqih", desc: "Kenali tuntunan ibadah dalam kehidupan sehari-hari.", href: "/belajar" },
-  { icon: Users, title: "Akhlak", desc: "Belajar membangun akhlak yang baik.", href: "/belajar" },
-  { icon: Clock, title: "Sirah", desc: "Kenali perjalanan Rasulullah ﷺ dan generasi terdahulu.", href: "/belajar" },
-  { icon: Star, title: "Adab", desc: "Pelajari adab dalam kehidupan sehari-hari.", href: "/belajar" },
+  { icon: Heart, title: "Aqidah", desc: "Pelajari dasar-dasar keimanan.", href: "/belajar?kategori=Aqidah" },
+  { icon: BookMarked, title: "Fiqih", desc: "Kenali tuntunan ibadah dalam kehidupan sehari-hari.", href: "/belajar?kategori=Fiqih" },
+  { icon: Users, title: "Akhlak", desc: "Belajar membangun akhlak yang baik.", href: "/belajar?kategori=Akhlak" },
+  { icon: Clock, title: "Sirah", desc: "Kenali perjalanan Rasulullah ﷺ dan generasi terdahulu.", href: "/belajar?kategori=Sirah" },
+  { icon: Star, title: "Adab", desc: "Pelajari adab dalam kehidupan sehari-hari.", href: "/belajar?kategori=Adab" },
 ];
 
 const steps = [
@@ -272,8 +314,8 @@ export default function LandingPage() {
     <div className="siraj-web-root min-h-screen bg-background">
       <Navbar />
 
-      {/* Hero */}
-      <section className="relative overflow-hidden">
+      {/* 1. Hero / Pengenalan SIRAJ + CTA Utama */}
+      <section className="relative overflow-hidden border-b border-border/60">
         {/* Subtle geometric pattern */}
         <div
           className="absolute inset-0 pattern-star opacity-[0.05] pattern-fade pointer-events-none"
@@ -281,11 +323,11 @@ export default function LandingPage() {
         />
         <div className="absolute -bottom-24 -left-24 w-80 h-80 border border-primary/10 rounded-full" aria-hidden="true" />
 
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-16 pb-20 lg:pt-24 lg:pb-28">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 pb-16 lg:pt-20 lg:pb-24">
           <div className="max-w-3xl mx-auto text-center relative z-10">
-            <div className="inline-flex items-center gap-2 badge badge-primary mb-6">
+            <div className="inline-flex items-center gap-2 badge badge-primary mb-5">
               <Sun size={14} />
-              Temukan ilmu, satu langkah setiap hari.
+              Platform Pembelajaran Islam Terarah
             </div>
 
             <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold text-text leading-tight tracking-tight text-balance">
@@ -294,30 +336,98 @@ export default function LandingPage() {
               <span className="text-primary">dengan langkah yang bermakna.</span>
             </h1>
 
-            <p className="mt-6 text-lg text-muted leading-relaxed max-w-2xl mx-auto">
-              Temukan Al-Qur&apos;an, ilmu Islam, doa, hadits, dan pembelajaran yang membantu kita terus bertumbuh dalam kebaikan.
+            <p className="mt-5 text-base sm:text-lg text-muted leading-relaxed max-w-2xl mx-auto">
+              SIRAJ membantu kamu membaca Al-Qur&apos;an, mempelajari materi dasar Islam secara bertahap, serta mengamalkan doa harian dan hadits dalam satu tempat yang tenang.
             </p>
 
             <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
-              <Link href="/dashboard" className="btn-primary text-base px-8 py-3">
+              <Link href="/belajar" className="btn-primary text-base px-8 py-3 w-full sm:w-auto">
                 Mulai Belajar
                 <ArrowRight size={18} />
               </Link>
-              <Link href="/quran" className="btn-secondary text-base px-8 py-3">
-                Jelajahi Al-Qur&apos;an
+              <Link href="/quran" className="btn-secondary text-base px-8 py-3 w-full sm:w-auto">
+                Baca Al-Qur&apos;an
+              </Link>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm text-muted">
+              <Link href="/book" className="hover:text-primary transition-colors">
+                Jelajahi Book SIRAJ
+              </Link>
+              <span aria-hidden="true" className="text-border">•</span>
+              <Link href="/dashboard" className="hover:text-primary transition-colors">
+                Dashboard Belajar
+              </Link>
+              <span aria-hidden="true" className="text-border">•</span>
+              <Link href="/login" className="hover:text-primary transition-colors">
+                Masuk / Daftar
               </Link>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Topics Section */}
-      <section className="py-16 lg:py-24">
+      {/* 2. Fitur Utama SIRAJ */}
+      <section id="tentang-siraj" className="py-14 lg:py-20 bg-surface/40 border-b border-border/60">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="text-center mb-12">
+          <div className="max-w-2xl mx-auto text-center mb-10">
+            <p className="text-xs font-semibold uppercase tracking-wider text-primary mb-2">
+              Fitur Utama
+            </p>
             <h2 className="text-2xl sm:text-3xl font-bold text-text">
-              Apa yang ingin kamu pelajari?
+              Semua kebutuhan belajar Islam dalam satu alur
             </h2>
+            <p className="mt-2.5 text-sm sm:text-base text-muted">
+              Pilih fokus ibadah atau belajarmu hari ini tanpa tampilan yang ramai.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {mainFeatures.map((feature) => {
+              const Icon = feature.icon;
+              return (
+                <Link
+                  key={feature.href}
+                  href={feature.href}
+                  className="card group flex flex-col justify-between hover:border-primary/30 transition-all"
+                >
+                  <div>
+                    <div className="w-11 h-11 rounded-xl bg-primary/[0.07] flex items-center justify-center mb-4 group-hover:bg-primary/10 transition-colors">
+                      <Icon size={20} className="text-primary" />
+                    </div>
+                    <h3 className="font-semibold text-text mb-1.5">{feature.title}</h3>
+                    <p className="text-sm text-muted leading-relaxed">{feature.desc}</p>
+                  </div>
+                  <div className="mt-4 pt-3 border-t border-border/60 flex items-center justify-between text-xs font-semibold text-primary">
+                    <span>{feature.cta}</span>
+                    <ChevronRight size={15} className="group-hover:translate-x-0.5 transition-transform" />
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 3. Konten Pembelajaran */}
+      <section className="py-14 lg:py-20">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-primary mb-2">
+                Kurikulum Dasar
+              </p>
+              <h2 className="text-2xl sm:text-3xl font-bold text-text">
+                Apa yang ingin kamu pelajari?
+              </h2>
+            </div>
+            <Link
+              href="/belajar"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:text-primary-light transition-colors"
+            >
+              <span>Buka semua materi</span>
+              <ArrowRight size={15} />
+            </Link>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -327,7 +437,7 @@ export default function LandingPage() {
                 <Link
                   key={topic.title}
                   href={topic.href}
-                  className="card group flex items-start gap-4 hover:border-primary/20 transition-all"
+                  className="card group flex items-start gap-4 hover:border-primary/25 transition-all"
                 >
                   <div className="w-11 h-11 rounded-xl bg-primary/[0.07] flex items-center justify-center shrink-0 group-hover:bg-primary/10 transition-colors">
                     <Icon size={20} className="text-primary" />
@@ -335,6 +445,50 @@ export default function LandingPage() {
                   <div>
                     <h3 className="font-semibold text-text mb-1">{topic.title}</h3>
                     <p className="text-sm text-muted leading-relaxed">{topic.desc}</p>
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 4. Fitur Pendukung Ibadah & Hafalan */}
+      <section className="py-12 lg:py-16 bg-surface/50 border-t border-border/60">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-8">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-primary mb-1.5">
+                Fitur Tambahan
+              </p>
+              <h2 className="text-xl sm:text-2xl font-bold text-text">
+                Amalkan &amp; uji pemahaman harian
+              </h2>
+            </div>
+            <Link
+              href="/murajaah"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:text-primary-light transition-colors"
+            >
+              <span>Latihan Murajaah</span>
+              <ChevronRight size={15} />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {additionalFeatures.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className="card !p-4 group flex items-center gap-3.5 hover:border-primary/25 transition-all"
+                >
+                  <div className="w-10 h-10 rounded-lg bg-primary/[0.07] flex items-center justify-center shrink-0 group-hover:bg-primary/10 transition-colors">
+                    <Icon size={18} className="text-primary" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-semibold text-sm text-text">{item.title}</h3>
+                    <p className="text-xs text-muted mt-0.5 line-clamp-1">{item.desc}</p>
                   </div>
                 </Link>
               );
@@ -713,15 +867,23 @@ export default function LandingPage() {
                 Ilmu adalah perjalanan.
               </h2>
               <p className="text-white/80 text-base sm:text-lg mb-8 max-w-md mx-auto leading-relaxed">
-                Mulai satu langkah hari ini.
+                Mulai satu langkah hari ini melalui materi terstruktur atau bacaan Al-Qur&apos;an.
               </p>
-              <Link
-                href="/dashboard"
-                className="group/btn inline-flex items-center gap-2.5 px-8 py-3.5 bg-white text-primary rounded-xl font-semibold shadow-lg shadow-black/10 hover:bg-[#F8F7F2] hover:shadow-xl hover:scale-[1.02] active:scale-[0.99] transition-all duration-200"
-              >
-                <span>Mulai Belajar</span>
-                <ArrowRight size={18} className="group-hover/btn:translate-x-1 transition-transform duration-200 text-primary" />
-              </Link>
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+                <Link
+                  href="/belajar"
+                  className="group/btn inline-flex items-center gap-2.5 px-8 py-3.5 bg-white text-primary rounded-xl font-semibold shadow-lg shadow-black/10 hover:bg-[#F8F7F2] hover:shadow-xl hover:scale-[1.02] active:scale-[0.99] transition-all duration-200"
+                >
+                  <span>Mulai Belajar</span>
+                  <ArrowRight size={18} className="group-hover/btn:translate-x-1 transition-transform duration-200 text-primary" />
+                </Link>
+                <Link
+                  href="/dashboard"
+                  className="inline-flex items-center justify-center px-6 py-3.5 rounded-xl font-medium text-white border border-white/30 hover:bg-white/10 transition-colors"
+                >
+                  Buka Dashboard
+                </Link>
+              </div>
             </div>
           </div>
         </div>

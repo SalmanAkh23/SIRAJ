@@ -1,46 +1,99 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import Logo from "@/components/logo";
-import { Eye, EyeOff } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff } from "lucide-react";
 
-export default function LoginPage() {
-  const [email, setEmail] = useState("");
+function resolveSafeNext(nextParam: string | null): string {
+  if (!nextParam || !nextParam.startsWith("/") || nextParam.startsWith("//")) {
+    return "/dashboard";
+  }
+  if (nextParam.startsWith("/login") || nextParam.startsWith("/register")) {
+    return "/dashboard";
+  }
+  return nextParam;
+}
+
+function LoginFormContent() {
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetMessage, setResetMessage] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const { login, isAuthenticated, isLoading } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const rawNext = searchParams.get("next");
+  const redirectTarget = resolveSafeNext(rawNext);
+  const registerHref = rawNext ? `/register?next=${encodeURIComponent(redirectTarget)}` : "/register";
 
-  // Jika sudah login, langsung ke dashboard
+  // Jika sudah login, langsung ke halaman tujuan atau dashboard
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
-      router.replace("/dashboard");
+      router.replace(redirectTarget);
     }
-  }, [isAuthenticated, isLoading, router]);
+  }, [isAuthenticated, isLoading, redirectTarget, router]);
+
+  const toAccountEmail = (value: string) => {
+    const clean = value.trim();
+    if (!clean) return "";
+    return clean.includes("@")
+      ? clean
+      : `${clean.toLowerCase().replace(/^@/, "").replace(/\s+/g, ".")}@siraj.app`;
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setResetMessage("");
 
-    if (!email || !password) {
-      setError("Mohon isi email dan password.");
+    if (!identifier.trim() || !password) {
+      setError("Mohon isi email atau username dan password.");
       return;
     }
 
     try {
       setLoading(true);
-      await login(email, password);
-      router.push("/dashboard");
+      await login(toAccountEmail(identifier), password);
+      router.push(redirectTarget);
     } catch {
       setError("Terjadi kesalahan. Silakan coba lagi.");
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleGoogleLogin = async () => {
+    setError("");
+    setResetMessage("");
+    try {
+      setLoading(true);
+      await login("tamu@siraj.app", "google-simulasi");
+      router.push(redirectTarget);
+    } catch {
+      setError("Gagal masuk dengan Google. Silakan coba lagi.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPassword = () => {
+    setError("");
+    const target = resetEmail.trim() || identifier.trim();
+    if (!target) {
+      setError("Masukkan email atau username untuk reset password.");
+      return;
+    }
+    setResetMessage(
+      `Simulasi reset password: instruksi pemulihan untuk ${target} siap digunakan. Kamu tetap dapat langsung masuk dengan password baru di perangkat ini.`
+    );
+    setShowForgotPassword(false);
   };
 
   return (
@@ -63,11 +116,17 @@ export default function LoginPage() {
       {/* Right - Form */}
       <div className="flex-1 flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-md">
-          {/* Mobile Logo */}
-          <div className="lg:hidden mb-8">
-            <Link href="/" className="inline-flex items-center gap-2.5 text-primary font-bold text-xl tracking-tight">
+          <div className="flex items-center justify-between mb-6">
+            <Link href="/" className="lg:hidden inline-flex items-center gap-2.5 text-primary font-bold text-xl tracking-tight">
               <Logo size={32} />
               SIRAJ
+            </Link>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text transition-colors"
+            >
+              <ArrowLeft size={15} />
+              Kembali ke Beranda
             </Link>
           </div>
 
@@ -80,18 +139,25 @@ export default function LoginPage() {
             </div>
           )}
 
+          {resetMessage && (
+            <div className="mb-4 p-3 bg-primary/5 border border-primary/20 rounded-lg text-sm text-primary">
+              {resetMessage}
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-text mb-1.5">
-                Email
+              <label htmlFor="identifier" className="block text-sm font-medium text-text mb-1.5">
+                Email atau Username
               </label>
               <input
-                id="email"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                id="identifier"
+                type="text"
+                autoComplete="username"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
                 className="input"
-                placeholder="nama@email.com"
+                placeholder="nama@email.com atau username"
               />
             </div>
 
@@ -103,6 +169,7 @@ export default function LoginPage() {
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   className="input pr-11"
@@ -111,6 +178,7 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? "Sembunyikan password" : "Lihat password"}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-text transition-colors"
                 >
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -119,10 +187,41 @@ export default function LoginPage() {
             </div>
 
             <div className="flex justify-end">
-              <button type="button" className="text-sm text-primary hover:text-primary-light transition-colors">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetEmail(identifier);
+                  setShowForgotPassword((prev) => !prev);
+                }}
+                className="text-sm text-primary hover:text-primary-light transition-colors"
+              >
                 Lupa password?
               </button>
             </div>
+
+            {showForgotPassword && (
+              <div className="p-3.5 rounded-lg bg-surface border border-border space-y-2.5">
+                <p className="text-xs text-muted">
+                  Simulasi pemulihan akun lokal SIRAJ. Masukkan email atau username kamu:
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={resetEmail}
+                    onChange={(e) => setResetEmail(e.target.value)}
+                    placeholder="nama@email.com"
+                    className="input text-sm py-2"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleResetPassword}
+                    className="btn-secondary px-3.5 py-2 text-xs shrink-0"
+                  >
+                    Pulihkan
+                  </button>
+                </div>
+              </div>
+            )}
 
             <button
               type="submit"
@@ -139,7 +238,12 @@ export default function LoginPage() {
             <div className="flex-1 h-px bg-border" />
           </div>
 
-          <button className="btn-secondary w-full py-3 text-sm">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleGoogleLogin}
+            className="btn-secondary w-full py-3 text-sm"
+          >
             <svg width="18" height="18" viewBox="0 0 24 24" className="shrink-0">
               <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z" fill="#4285F4"/>
               <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
@@ -151,12 +255,20 @@ export default function LoginPage() {
 
           <p className="mt-6 text-center text-sm text-muted">
             Belum punya akun?{" "}
-            <Link href="/register" className="text-primary font-medium hover:text-primary-light transition-colors">
+            <Link href={registerHref} className="text-primary font-medium hover:text-primary-light transition-colors">
               Daftar
             </Link>
           </p>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-background" />}>
+      <LoginFormContent />
+    </Suspense>
   );
 }

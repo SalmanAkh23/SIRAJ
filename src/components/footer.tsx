@@ -373,29 +373,39 @@ export default function Footer() {
               <Logo size={32} variant="light" />
               SIRAJ
             </Link>
-            <p className="text-white/60 text-sm leading-relaxed">
+            <p className="text-white/75 text-sm font-medium mb-2">
               Belajar. Mengamalkan. Berbagi.
+            </p>
+            <p className="text-white/55 text-xs leading-relaxed max-w-xs">
+              Platform pembelajaran Islam terstruktur untuk membaca Al-Qur&apos;an, mempelajari materi dasar, doa harian, dan hadits pilihan.
             </p>
           </div>
 
           {/* Links */}
           <div>
             <h4 className="text-white font-semibold text-sm mb-4">Jelajahi</h4>
-            <div className="flex flex-col gap-2.5">
-              <Link href="/quran" className="text-sm text-white/60 hover:text-white transition-colors">Al-Qur&apos;an</Link>
-              <Link href="/belajar" className="text-sm text-white/60 hover:text-white transition-colors">Belajar</Link>
-              <Link href="/doa" className="text-sm text-white/60 hover:text-white transition-colors">Doa & Dzikir</Link>
-              <Link href="/hadits" className="text-sm text-white/60 hover:text-white transition-colors">Hadits</Link>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-2.5">
+              <Link href="/quran" className="text-sm text-white/65 hover:text-white transition-colors">Al-Qur&apos;an</Link>
+              <Link href="/belajar" className="text-sm text-white/65 hover:text-white transition-colors">Belajar</Link>
+              <Link href="/book" className="text-sm text-white/65 hover:text-white transition-colors">Book SIRAJ</Link>
+              <Link href="/doa" className="text-sm text-white/65 hover:text-white transition-colors">Doa &amp; Dzikir</Link>
+              <Link href="/hadits" className="text-sm text-white/65 hover:text-white transition-colors">Hadits</Link>
+              <Link href="/quiz" className="text-sm text-white/65 hover:text-white transition-colors">Quiz</Link>
+              <Link href="/jadwal-salat" className="text-sm text-white/65 hover:text-white transition-colors">Jadwal Salat</Link>
+              <Link href="/murajaah" className="text-sm text-white/65 hover:text-white transition-colors">Murajaah</Link>
             </div>
           </div>
 
-          {/* About */}
+          {/* Account & Navigation */}
           <div>
-            <h4 className="text-white font-semibold text-sm mb-4">Tentang</h4>
-            <div className="flex flex-col gap-2.5">
-              <span className="text-sm text-white/60">Tentang SIRAJ</span>
-              <span className="text-sm text-white/60">Kebijakan Privasi</span>
-              <span className="text-sm text-white/60">Syarat & Ketentuan</span>
+            <h4 className="text-white font-semibold text-sm mb-4">Akun &amp; Panduan</h4>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-2.5">
+              <Link href="/#tentang-siraj" className="text-sm text-white/65 hover:text-white transition-colors">Tentang SIRAJ</Link>
+              <Link href="/dashboard" className="text-sm text-white/65 hover:text-white transition-colors">Dashboard</Link>
+              <Link href="/bookmark" className="text-sm text-white/65 hover:text-white transition-colors">Disimpan</Link>
+              <Link href="/profile#pengaturan" className="text-sm text-white/65 hover:text-white transition-colors">Pengaturan</Link>
+              <Link href="/login" className="text-sm text-white/65 hover:text-white transition-colors">Masuk</Link>
+              <Link href="/register" className="text-sm text-white/65 hover:text-white transition-colors">Daftar</Link>
             </div>
           </div>
         </div>
@@ -412,7 +422,7 @@ export default function Footer() {
             <div className="flex-1 h-px bg-white/10" />
           </div>
           <p className="text-white/40 text-xs text-center mt-3">
-            © 2024 SIRAJ. Platform pembelajaran Islam.
+            © 2026 SIRAJ. Platform pembelajaran Islam.
           </p>
         </div>
       </div>

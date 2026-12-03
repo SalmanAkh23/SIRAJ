@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState, useRef, useEffect, useCallback } from "react";
+import { Suspense, useMemo, useState, useRef, useEffect, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
 import { categories, materiList } from "@/data/materi";
 import EmptyState from "@/components/empty-state";
 import {
@@ -38,9 +39,21 @@ const iconMap: Record<string, LucideIcon> = {
   BookMarked,
 };
 
-export default function BelajarPage() {
+function BelajarPageContent() {
   const { user } = useAuth();
-  const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const initialCategory = useMemo(() => {
+    const param = searchParams.get("kategori");
+    if (!param) return null;
+    const match = categories.find(
+      (c) => c.name.toLowerCase() === param.trim().toLowerCase() || c.id.toLowerCase() === param.trim().toLowerCase()
+    );
+    return match ? match.name : null;
+  }, [searchParams]);
+
+  const [selectedCategory, setSelectedCategory] = useState<string | null | undefined>(undefined);
+  const activeCategory = selectedCategory === undefined ? initialCategory : selectedCategory;
+  const setActiveCategory = setSelectedCategory;
   const [searchQuery, setSearchQuery] = useState("");
   const materiSectionRef = useRef<HTMLElement | null>(null);
   const { isBookmarked, toggle } = useBookmarks();
@@ -516,5 +529,13 @@ export default function BelajarPage() {
         <IslamicFooterOrnament className="mt-12 opacity-80" />
       </div>
     </div>
+  );
+}
+
+export default function BelajarPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-background" />}>
+      <BelajarPageContent />
+    </Suspense>
   );
 }

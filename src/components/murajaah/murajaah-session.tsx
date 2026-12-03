@@ -1,30 +1,26 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
-  ArrowLeft,
-  Volume2,
-  Check,
-  CheckCircle2,
   AlertCircle,
-  Pause,
+  ArrowLeft,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  RotateCcw,
   Languages,
-  Mic,
-  Eye,
-  EyeOff,
 } from "lucide-react";
-import { toArabicDigits, type QuranVerse } from "@/lib/quran-api";
+import type { QuranVerse } from "@/lib/quran-api";
+import { evaluateVerseRecitation } from "@/lib/murajaah-engine";
 import type {
   MurajaahMode,
   MurajaahRangeSelection,
   VerseEvaluationResult,
   VerseMurajaahStatus,
   VerseSessionItemState,
-  VoiceCorrectionSessionState,
 } from "@/lib/murajaah-types";
+import MurajaahReader, {
+  type MurajaahVerseOutcome,
+} from "@/components/murajaah/murajaah-reader";
 
 interface MurajaahSessionProps {
   verses: QuranVerse[];
@@ -53,13 +49,12 @@ export default function MurajaahSession({
   onFinishSession,
   onExitSession,
 }: MurajaahSessionProps) {
-  // Index ayat yang sedang aktif dibaca pengguna (0 s/d verses.length - 1)
   const [activeVerseIndex, setActiveVerseIndex] = useState<number>(0);
   const activeVerse = verses[activeVerseIndex] ?? verses[0];
 
-  // State per ayat (menyimpan status: belum_dibaca | sedang_dibaca | selesai | perlu_diperiksa)
-  // Disiapkan terstruktur agar mudah dihubungkan dengan Speech Recognition / AI Voice Correction
-  const [verseStates, setVerseStates] = useState<Record<number, VerseSessionItemState>>(() => {
+  const [verseStates, setVerseStates] = useState<
+    Record<number, VerseSessionItemState>
+  >(() => {
     const initial: Record<number, VerseSessionItemState> = {};
     verses.forEach((v, idx) => {
       initial[v.number] = {
@@ -74,306 +69,205 @@ export default function MurajaahSession({
     return initial;
   });
 
-  // State Persiapan Integrasi AI Voice Correction (Requirement 8)
-  const [voiceSessionState, setVoiceSessionState] = useState<VoiceCorrectionSessionState>({
-    integrationStatus: "ready_for_integration",
-    isMicEnabled: false,
-    activeVerseKey: verses[0]?.key ?? null,
-    transcriptBuffer: "",
-    lastError: null,
-  });
-  const [showVoicePrepInfo, setShowVoicePrepInfo] = useState<boolean>(false);
+  const [verseOutcomes, setVerseOutcomes] = useState<
+    Record<number, MurajaahVerseOutcome>
+  >({});
 
-  // Tampilan & Preferensi Kenyamanan Bacaan
-  const [showTranslation, setShowTranslation] = useState<boolean>(showTranslationDefault);
-  const [scale, setScale] = useState<ScaleKey>(2);
-  const [hideVerseText, setHideVerseText] = useState<boolean>(false);
-
-  // Audio Referensi Qari Resmi per Ayat
-  const [playingAudioVerseNumber, setPlayingAudioVerseNumber] = useState<number | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-
-  // Bersihkan pemutar audio saat keluar dari sesi
-  useEffect(() => {
-    return () => {
-      if (audioRef.current) {
-        audioRef.current.pause();
-      }
-    };
-  }, []);
-
-  // Helper untuk menentukan status efektif setiap ayat
-  const getEffectiveVerseStatus = useCallback(
-    (verseNumber: number, index: number): VerseMurajaahStatus => {
-      const savedStatus = verseStates[verseNumber]?.status ?? "belum_dibaca";
-      if (index === activeVerseIndex) {
-        // Jika ayat sedang dipilih/aktif dan belum selesai/perlu_diperiksa, tampilkan sedang_dibaca
-        if (savedStatus === "belum_dibaca" || savedStatus === "sedang_dibaca") {
-          return "sedang_dibaca";
-        }
-      } else if (savedStatus === "sedang_dibaca") {
-        return "belum_dibaca";
-      }
-      return savedStatus;
-    },
-    [verseStates, activeVerseIndex]
+  const [showTranslation, setShowTranslation] = useState<boolean>(
+    showTranslationDefault
   );
+  const [scale, setScale] = useState<ScaleKey>(2);
 
-  // Kalkulasi Progress Sesi secara Realtime berdasarkan ayat yang berstatus "selesai"
-  const progressStats = useMemo(() => {
-    let completedCount = 0;
-    let needsReviewCount = 0;
-
-    for (const v of verses) {
-      const st = verseStates[v.number]?.status;
-      if (st === "selesai") completedCount += 1;
-      else if (st === "perlu_diperiksa") needsReviewCount += 1;
-    }
-
-    const totalCount = verses.length;
-    const unreadCount = Math.max(0, totalCount - completedCount - needsReviewCount);
-    const percentage = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;
-
-    return {
-      completedCount,
-      needsReviewCount,
-      unreadCount,
-      totalCount,
-      percentage,
-    };
+  const completedVersesCount = useMemo(() => {
+    return verses.filter((v) => verseStates[v.number]?.status === "selesai")
+      .length;
   }, [verses, verseStates]);
 
-  // Auto-scroll halus ke baris ayat tertentu
-  const scrollToVerse = useCallback((verseNumber: number) => {
-    setTimeout(() => {
-      const el = document.getElementById(`tartel-verse-${verseNumber}`);
-      if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
-    }, 80);
-  }, []);
+  const needsReviewCount = useMemo(() => {
+    return verses.filter(
+      (v) => verseStates[v.number]?.status === "perlu_diperiksa"
+    ).length;
+  }, [verses, verseStates]);
 
-  // Pindah fokus ke ayat pada index tertentu
+  const sessionPercent = useMemo(() => {
+    if (verses.length === 0) return 0;
+    return Math.round((completedVersesCount / verses.length) * 100);
+  }, [completedVersesCount, verses.length]);
+
   const focusVerseAtIndex = useCallback(
-    (nextIndex: number, shouldScroll = true) => {
+    (nextIndex: number) => {
       if (nextIndex < 0 || nextIndex >= verses.length) return;
-      const targetVerse = verses[nextIndex];
-      if (!targetVerse) return;
+      const target = verses[nextIndex];
+      if (!target) return;
 
       setActiveVerseIndex(nextIndex);
-      setVoiceSessionState((prev) => ({
-        ...prev,
-        activeVerseKey: targetVerse.key,
-        transcriptBuffer: "",
-      }));
-
       setVerseStates((prev) => {
-        const next = { ...prev };
-        // Pastikan ayat yang baru difokuskan berstatus sedang_dibaca jika sebelumnya belum_dibaca
-        const currentTargetState = next[targetVerse.number];
-        if (!currentTargetState || currentTargetState.status === "belum_dibaca") {
-          next[targetVerse.number] = {
-            ...(currentTargetState ?? {
-              verseKey: targetVerse.key,
-              verseNumber: targetVerse.number,
-              chapterId: targetVerse.chapterId,
-            }),
-            status: "sedang_dibaca",
-            updatedAt: new Date().toISOString(),
+        const current = prev[target.number];
+        if (!current || current.status === "belum_dibaca") {
+          return {
+            ...prev,
+            [target.number]: {
+              ...(current ?? {
+                verseKey: target.key,
+                verseNumber: target.number,
+                chapterId: target.chapterId,
+              }),
+              status: "sedang_dibaca",
+              updatedAt: new Date().toISOString(),
+            },
           };
         }
-        return next;
+        return prev;
       });
-
-      if (shouldScroll) {
-        scrollToVerse(targetVerse.number);
-      }
     },
-    [verses, scrollToVerse]
+    [verses]
   );
 
-  // Ubah status ayat tertentu & opsional lanjut ke ayat berikutnya
-  const updateVerseStatus = useCallback(
-    (
-      verseNumber: number,
-      newStatus: VerseMurajaahStatus,
-      advanceToNext = false
-    ) => {
-      const currentIdx = verses.findIndex((v) => v.number === verseNumber);
-      const targetVerse = verses[currentIdx];
-      if (!targetVerse) return;
+  const handleVerseCompleted = useCallback((outcome: MurajaahVerseOutcome) => {
+    setVerseOutcomes((prev) => ({ ...prev, [outcome.verseNumber]: outcome }));
+    setVerseStates((prev) => ({
+      ...prev,
+      [outcome.verseNumber]: {
+        ...(prev[outcome.verseNumber] ?? {
+          verseKey: outcome.verseKey,
+          verseNumber: outcome.verseNumber,
+          chapterId: 1,
+        }),
+        status: "selesai",
+        voiceTranscriptDraft: outcome.transcript,
+        reviewNote:
+          outcome.mistakesCount === 0
+            ? "Seluruh huruf terbaca berurutan tanpa kesalahan."
+            : `Selesai dengan ${outcome.mistakesCount} koreksi ulang.`,
+        updatedAt: new Date().toISOString(),
+      },
+    }));
+  }, []);
 
-      setVerseStates((prev) => {
-        const next = { ...prev };
-        next[verseNumber] = {
-          ...(next[verseNumber] ?? {
-            verseKey: targetVerse.key,
-            verseNumber: targetVerse.number,
-            chapterId: targetVerse.chapterId,
+  const handleMarkNeedsReview = useCallback(
+    (outcome: MurajaahVerseOutcome) => {
+      setVerseOutcomes((prev) => ({ ...prev, [outcome.verseNumber]: outcome }));
+      setVerseStates((prev) => ({
+        ...prev,
+        [outcome.verseNumber]: {
+          ...(prev[outcome.verseNumber] ?? {
+            verseKey: outcome.verseKey,
+            verseNumber: outcome.verseNumber,
+            chapterId: 1,
           }),
-          status: newStatus,
+          status: "perlu_diperiksa",
+          voiceTranscriptDraft: outcome.transcript,
+          reviewNote: `Berhenti pada huruf ${outcome.completedUnits}/${outcome.totalUnits}.`,
           updatedAt: new Date().toISOString(),
-        };
-        return next;
-      });
+        },
+      }));
 
-      if (advanceToNext && currentIdx < verses.length - 1) {
-        const nextIdx = currentIdx + 1;
-        const nextVerse = verses[nextIdx];
-        setActiveVerseIndex(nextIdx);
-        if (nextVerse) {
-          setVoiceSessionState((prev) => ({
-            ...prev,
-            activeVerseKey: nextVerse.key,
-            transcriptBuffer: "",
-          }));
-          setVerseStates((prev) => {
-            const next = { ...prev };
-            const existing = next[nextVerse.number];
-            if (!existing || existing.status === "belum_dibaca") {
-              next[nextVerse.number] = {
-                ...(existing ?? {
-                  verseKey: nextVerse.key,
-                  verseNumber: nextVerse.number,
-                  chapterId: nextVerse.chapterId,
-                }),
-                status: "sedang_dibaca",
-                updatedAt: new Date().toISOString(),
-              };
-            }
-            return next;
-          });
-          scrollToVerse(nextVerse.number);
-        }
+      if (activeVerseIndex < verses.length - 1) {
+        focusVerseAtIndex(activeVerseIndex + 1);
       }
     },
-    [verses, scrollToVerse]
+    [activeVerseIndex, focusVerseAtIndex, verses.length]
   );
 
-  // Reset seluruh progress sesi kembali ke ayat pertama
-  const handleResetSession = () => {
-    const resetMap: Record<number, VerseSessionItemState> = {};
-    verses.forEach((v, idx) => {
-      resetMap[v.number] = {
-        verseKey: v.key,
-        verseNumber: v.number,
-        chapterId: v.chapterId,
-        status: idx === 0 ? "sedang_dibaca" : "belum_dibaca",
+  const handleResetVerseStatus = useCallback((verseNumber: number) => {
+    setVerseOutcomes((prev) => {
+      const next = { ...prev };
+      delete next[verseNumber];
+      return next;
+    });
+    setVerseStates((prev) => ({
+      ...prev,
+      [verseNumber]: {
+        ...(prev[verseNumber] ?? {
+          verseKey: `${range.surahNumber}:${verseNumber}`,
+          verseNumber,
+          chapterId: range.surahNumber,
+        }),
+        status: "sedang_dibaca",
         voiceTranscriptDraft: "",
         reviewNote: "",
-      };
-    });
-    setVerseStates(resetMap);
-    setActiveVerseIndex(0);
-    if (verses[0]) {
-      scrollToVerse(verses[0].number);
-    }
-  };
+        updatedAt: new Date().toISOString(),
+      },
+    }));
+  }, [range.surahNumber]);
 
-  // Putar Murottal Qari untuk ayat tertentu
-  const togglePlayVerseAudio = (verse: QuranVerse) => {
-    if (!verse.audioUrl) return;
-
-    if (!audioRef.current) {
-      audioRef.current = new Audio();
-      audioRef.current.onended = () => setPlayingAudioVerseNumber(null);
-      audioRef.current.onerror = () => setPlayingAudioVerseNumber(null);
-    }
-
-    if (playingAudioVerseNumber === verse.number) {
-      audioRef.current.pause();
-      setPlayingAudioVerseNumber(null);
-    } else {
-      audioRef.current.src = verse.audioUrl;
-      audioRef.current
-        .play()
-        .then(() => setPlayingAudioVerseNumber(verse.number))
-        .catch(() => setPlayingAudioVerseNumber(null));
-    }
-  };
-
-  // Handler Selesai Sesi Murajaah & Simpan Riwayat
-  const handleCompleteSession = () => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-    }
-
+  const handleFinishSession = useCallback(() => {
     const nowIso = new Date().toISOString();
     const results: VerseEvaluationResult[] = verses.map((v) => {
       const itemState = verseStates[v.number];
+      const outcome = verseOutcomes[v.number];
       const rawStatus: VerseMurajaahStatus = itemState?.status ?? "belum_dibaca";
       const finalStatus: VerseMurajaahStatus =
         rawStatus === "selesai" || rawStatus === "perlu_diperiksa"
           ? rawStatus
           : "belum_dibaca";
-      const isCompleted = finalStatus === "selesai";
-      const isNeedsReview = finalStatus === "perlu_diperiksa";
 
-      const words = v.arabic
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((w, idx) => ({
-          index: idx,
-          word: w,
-          normalizedTarget: w,
-          status: isCompleted ? ("correct" as const) : ("uncertain" as const),
-          similarity: isCompleted ? 1 : 0,
-        }));
+      const spoken = outcome?.transcript || itemState?.voiceTranscriptDraft || "";
 
-      return {
+      if (outcome && finalStatus === "selesai") {
+        const penalty = Math.min(25, outcome.mistakesCount * 5);
+        const accuracy = Math.max(75, 100 - penalty);
+        const evalBase = evaluateVerseRecitation({
+          verseKey: v.key,
+          verseNumber: v.number,
+          chapterId: v.chapterId,
+          targetArabic: v.arabic,
+          targetTranslation: v.translation,
+          spokenArabic: spoken || v.arabic,
+        });
+
+        return {
+          ...evalBase,
+          score: accuracy,
+          accuracyPercentage: accuracy,
+          needsRepeat: false,
+          murajaahStatus: "selesai",
+          evaluatedAt: nowIso,
+        };
+      }
+
+      if (finalStatus === "perlu_diperiksa") {
+        const partialEval = evaluateVerseRecitation({
+          verseKey: v.key,
+          verseNumber: v.number,
+          chapterId: v.chapterId,
+          targetArabic: v.arabic,
+          targetTranslation: v.translation,
+          spokenArabic: spoken,
+        });
+        return {
+          ...partialEval,
+          score: Math.min(partialEval.score, 60),
+          needsRepeat: true,
+          repeatSuggestion:
+            itemState?.reviewNote || "Ulangi bacaan ayat ini hingga lancar.",
+          murajaahStatus: "perlu_diperiksa",
+          evaluatedAt: nowIso,
+        };
+      }
+
+      const unreadEval = evaluateVerseRecitation({
         verseKey: v.key,
         verseNumber: v.number,
         chapterId: v.chapterId,
         targetArabic: v.arabic,
         targetTranslation: v.translation,
-        spokenArabic: itemState?.voiceTranscriptDraft || "",
-        score: isCompleted ? 100 : isNeedsReview ? 60 : 0,
-        accuracyPercentage: isCompleted ? 100 : isNeedsReview ? 60 : 0,
-        grade: isCompleted
-          ? "mumtaz"
-          : isNeedsReview
-          ? "perlu_latihan"
-          : "perlu_latihan",
-        gradeLabel: isCompleted
-          ? "Selesai"
-          : isNeedsReview
-          ? "Perlu diperiksa"
-          : "Belum dibaca",
-        words,
-        correctWordsCount: isCompleted ? words.length : 0,
-        uncertainWordsCount: isNeedsReview ? words.length : 0,
-        missingWordsCount: !isCompleted && !isNeedsReview ? words.length : 0,
-        differentWordsCount: 0,
-        totalWords: words.length,
-        extraWords: [],
-        feedbackNotes: isNeedsReview
-          ? ["Ditandai perlu diperiksa untuk pemantapan hafalan."]
-          : isCompleted
-          ? ["Telah selesai dibaca dengan baik."]
-          : ["Ayat belum ditandai selesai pada sesi ini."],
-        needsRepeat: isNeedsReview,
-        repeatSuggestion: isNeedsReview
-          ? "Ulangi bacaan ayat ini hingga lancar."
-          : undefined,
+        spokenArabic: "",
+      });
+      return {
+        ...unreadEval,
+        score: 0,
+        accuracyPercentage: 0,
+        needsRepeat: false,
+        feedbackNotes: ["Ayat belum dibaca pada sesi ini."],
+        murajaahStatus: "belum_dibaca",
         evaluatedAt: nowIso,
-        murajaahStatus: finalStatus,
       };
     });
 
     onFinishSession(results);
-  };
+  }, [onFinishSession, verseOutcomes, verseStates, verses]);
 
-  // Handler toggle persiapan mikrofon (tanpa mengklaim koreksi AI palsu)
-  const handleToggleVoicePrep = () => {
-    setShowVoicePrepInfo((prev) => !prev);
-    setVoiceSessionState((prev) => ({
-      ...prev,
-      isMicEnabled: !prev.isMicEnabled,
-    }));
-  };
-
-  // Tampilkan Basmalah di awal surat (kecuali Al-Fatihah karena sudah ayat 1, dan At-Taubah surat 9)
   const showBasmalah =
     range.type === "surah" &&
     range.surahNumber !== 1 &&
@@ -381,13 +275,10 @@ export default function MurajaahSession({
     range.startVerse === 1;
 
   return (
-    <div className="max-w-4xl mx-auto pb-28 animate-fade-in">
-      {/* ====================================================================
-          1. STICKY HEADER: NAVIGASI, PROGRESS SESI REALTIME & PENGATURAN BACA
-      ==================================================================== */}
-      <header className="sticky top-14 lg:top-3 z-30 bg-surface/95 backdrop-blur-md border border-border rounded-2xl px-4 py-3.5 sm:px-6 sm:py-4 mb-6 shadow-xs">
+    <div className="max-w-4xl mx-auto pb-20 lg:pb-10 space-y-5 animate-fade-in">
+      {/* Sticky Header: Navigasi Surat & Kontrol Tampilan */}
+      <header className="sticky top-14 lg:top-3 z-20 bg-surface/95 backdrop-blur-md border border-border rounded-2xl px-4 py-3.5 sm:px-6 sm:py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Kiri: Tombol Kembali & Info Surat */}
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -414,17 +305,16 @@ export default function MurajaahSession({
                 )}
               </div>
               <p className="text-xs text-muted mt-0.5">
-                Ayat {range.startVerse}–{range.endVerse} • Fokus saat ini:{" "}
-                <strong className="text-primary font-semibold">
-                  Ayat {activeVerse?.number ?? range.startVerse}
-                </strong>
+                Ayat {range.startVerse}–{range.endVerse} •{" "}
+                <span className="font-medium text-primary">
+                  {completedVersesCount}/{verses.length} ayat selesai ({sessionPercent}%)
+                </span>
               </p>
             </div>
           </div>
 
-          {/* Kanan: Kontrol Tampilan & Tombol Selesai Sesi */}
           <div className="flex items-center gap-1.5 sm:gap-2 ml-auto">
-            {/* Ukuran Huruf Arab (A- / A+) */}
+            {/* Ukuran Huruf Arab */}
             <div className="inline-flex items-center bg-background border border-border rounded-xl p-0.5">
               <button
                 type="button"
@@ -465,446 +355,119 @@ export default function MurajaahSession({
               <span className="hidden sm:inline">Terjemahan</span>
             </button>
 
-            {/* Opsional: Samarkan teks untuk uji hafalan mandiri */}
             <button
               type="button"
-              onClick={() => setHideVerseText((prev) => !prev)}
-              aria-pressed={hideVerseText}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
-                hideVerseText
-                  ? "bg-primary/[0.08] text-primary border-primary/25"
-                  : "bg-background text-muted border-border hover:text-text"
-              }`}
-              title={
-                hideVerseText
-                  ? "Tampilkan kembali teks ayat"
-                  : "Samarkan teks ayat untuk menguji ingatan"
-              }
-            >
-              {hideVerseText ? <Eye size={14} /> : <EyeOff size={14} />}
-              <span className="hidden md:inline">
-                {hideVerseText ? "Tampilkan Ayat" : "Uji Ingatan"}
-              </span>
-            </button>
-
-            {/* Tombol Selesai Sesi */}
-            <button
-              type="button"
-              onClick={handleCompleteSession}
-              className="px-3.5 py-1.5 bg-primary hover:bg-primary-light text-white rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer shadow-2xs"
+              onClick={handleFinishSession}
+              className="px-3.5 py-1.5 bg-primary hover:bg-primary-light text-white rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
             >
               Selesai Sesi
             </button>
           </div>
         </div>
-
-        {/* BAR PROGRESS MURAJAAH REALTIME (Requirement 3) */}
-        <div className="mt-3.5 pt-3 border-t border-border/80">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-2">
-            <div className="flex items-center gap-2">
-              <span className="font-semibold text-text">Progress Murajaah:</span>
-              <span className="font-bold text-primary">
-                {progressStats.completedCount} dari {progressStats.totalCount} ayat
-              </span>
-              <span className="text-muted">({progressStats.percentage}%)</span>
-            </div>
-
-            {/* Ringkasan Status Ayat */}
-            <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted">
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-emerald-600" />
-                <span>Selesai: {progressStats.completedCount}</span>
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-amber-500" />
-                <span>Perlu diperiksa: {progressStats.needsReviewCount}</span>
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="w-2 h-2 rounded-full bg-border" />
-                <span>Belum dibaca: {progressStats.unreadCount}</span>
-              </span>
-            </div>
-          </div>
-
-          <div
-            className="w-full h-2 bg-background border border-border/70 rounded-full overflow-hidden"
-            role="progressbar"
-            aria-valuenow={progressStats.completedCount}
-            aria-valuemin={0}
-            aria-valuemax={progressStats.totalCount}
-            aria-label={`Progress murajaah ${progressStats.completedCount} dari ${progressStats.totalCount} ayat`}
-          >
-            <div
-              className="h-full bg-primary rounded-full transition-all duration-300"
-              style={{ width: `${progressStats.percentage}%` }}
-            />
-          </div>
-        </div>
       </header>
 
-      {/* ====================================================================
-          2. LEMBAR MUSHAF MURAJAAH: SELURUH AYAT DITAMPILKAN UTUH & JELAS
-      ==================================================================== */}
-      <section
-        aria-label={`Daftar ayat ${range.surahName}`}
-        className="bg-surface border border-border rounded-2xl overflow-hidden"
-      >
-        {/* Header Basmalah untuk awal surat (selain Al-Fatihah & At-Taubah) */}
-        {showBasmalah && (
-          <div className="py-6 px-4 sm:px-8 text-center border-b border-border/70 bg-[#F8F7F2]/50">
-            <p
-              className={`quran-arabic ${SCALE_CLASS[scale]} text-center text-text`}
-              lang="ar"
-              dir="rtl"
-            >
-              {BASMALAH_TEXT}
-            </p>
-          </div>
-        )}
-
-        {/* Daftar Seluruh Ayat Surat */}
-        <div className="divide-y divide-border/70">
-          {verses.map((verse, index) => {
-            const isActive = index === activeVerseIndex;
-            const effectiveStatus = getEffectiveVerseStatus(verse.number, index);
-            const savedStatus = verseStates[verse.number]?.status ?? "belum_dibaca";
-            const isPlayingAudio = playingAudioVerseNumber === verse.number;
-
-            return (
-              <article
-                key={verse.key}
-                id={`tartel-verse-${verse.number}`}
-                onClick={() => focusVerseAtIndex(index, false)}
-                className={`px-4 sm:px-8 lg:px-10 py-7 sm:py-9 transition-colors cursor-pointer scroll-mt-40 ${
-                  isActive
-                    ? "bg-[#174A3A]/[0.035] border-r-4 border-r-primary"
-                    : savedStatus === "selesai"
-                    ? "bg-emerald-50/20 hover:bg-primary/[0.015]"
-                    : savedStatus === "perlu_diperiksa"
-                    ? "bg-amber-50/25 hover:bg-primary/[0.015]"
-                    : "hover:bg-primary/[0.015]"
-                }`}
-              >
-                {/* Baris Atas Ayat: Nomor Ayat, Status Ayat & Tombol Audio Qari */}
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-                  <div className="flex items-center gap-2.5 flex-wrap">
-                    {/* Nomor Ayat yang Jelas */}
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold border ${
-                        isActive
-                          ? "bg-primary text-white border-primary"
-                          : "bg-[#F8F7F2] text-text border-border"
-                      }`}
-                    >
-                      <span>Ayat {verse.number}</span>
-                      <span className="text-[11px] opacity-75 font-normal">
-                        ({toArabicDigits(verse.number)})
-                      </span>
-                    </span>
-
-                    {/* Status Ayat yang Jelas & Sederhana (Requirement 4) */}
-                    {effectiveStatus === "sedang_dibaca" && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-primary/10 text-primary border border-primary/25">
-                        <span className="w-1.5 h-1.5 rounded-full bg-primary animate-pulse" />
-                        <span>Sedang dibaca</span>
-                      </span>
-                    )}
-
-                    {effectiveStatus === "selesai" && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200">
-                        <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
-                        <span>Selesai</span>
-                      </span>
-                    )}
-
-                    {effectiveStatus === "perlu_diperiksa" && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                        <AlertCircle size={13} className="text-amber-600 shrink-0" />
-                        <span>Perlu diperiksa</span>
-                      </span>
-                    )}
-
-                    {effectiveStatus === "belum_dibaca" && (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-background text-muted border border-border">
-                        <span className="w-1.5 h-1.5 rounded-full bg-muted/50" />
-                        <span>Belum dibaca</span>
-                      </span>
-                    )}
-
-                    {/* Jika ayat sedang dipilih ulang padahal sudah punya status selesai/perlu_diperiksa */}
-                    {isActive &&
-                      (savedStatus === "selesai" || savedStatus === "perlu_diperiksa") && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium bg-primary/10 text-primary">
-                          Sedang fokus
-                        </span>
-                      )}
-                  </div>
-
-                  {/* Aksi Cepat Baris Atas: Putar Audio & Ubah Status */}
-                  <div
-                    className="flex items-center gap-1.5"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {verse.audioUrl && (
-                      <button
-                        type="button"
-                        onClick={() => togglePlayVerseAudio(verse)}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                          isPlayingAudio
-                            ? "bg-primary text-white border-primary"
-                            : "bg-background text-muted hover:text-primary border-border"
-                        }`}
-                        title="Putar audio murottal ayat ini"
-                      >
-                        {isPlayingAudio ? <Pause size={13} /> : <Volume2 size={13} />}
-                        <span className="hidden sm:inline">
-                          {isPlayingAudio ? "Berhenti" : "Dengarkan"}
-                        </span>
-                      </button>
-                    )}
-
-                    {/* Tombol cepat tandai selesai untuk ayat mana pun */}
-                    {!isActive && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateVerseStatus(
-                            verse.number,
-                            savedStatus === "selesai" ? "belum_dibaca" : "selesai",
-                            false
-                          )
-                        }
-                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-                          savedStatus === "selesai"
-                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                            : "bg-background text-muted hover:text-text border-border"
-                        }`}
-                        title={
-                          savedStatus === "selesai"
-                            ? "Batalkan status selesai"
-                            : "Tandai ayat ini selesai"
-                        }
-                      >
-                        <Check size={13} />
-                        <span className="hidden sm:inline">
-                          {savedStatus === "selesai" ? "Selesai" : "Tandai Selesai"}
-                        </span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Teks Arab Ayat Utuh & Mengalir Alami (Requirement 2 & 6) */}
-                <div className="py-1">
-                  <p
-                    className={`quran-arabic ${SCALE_CLASS[scale]} select-text transition-opacity ${
-                      hideVerseText && !isActive
-                        ? "opacity-15 hover:opacity-100 focus:opacity-100"
-                        : "text-text"
-                    }`}
-                    lang="ar"
-                    dir="rtl"
-                  >
-                    {verse.arabic}
-                    <span className="ayah-marker">
-                      <span aria-hidden="true">{toArabicDigits(verse.number)}</span>
-                      <span className="sr-only">Ayat {verse.number}</span>
-                    </span>
-                  </p>
-                </div>
-
-                {/* Terjemahan Bahasa Indonesia */}
-                {showTranslation && (
-                  <p className="text-sm sm:text-[15px] text-muted mt-4 pt-3 border-t border-border/50 leading-relaxed">
-                    {verse.translation}
-                  </p>
-                )}
-
-                {/* Panel Kontrol Fokus pada Ayat yang Sedang Dibaca (Requirement 4 & 5) */}
-                {isActive && (
-                  <div
-                    className="mt-5 pt-4 border-t border-border/80 flex flex-wrap items-center justify-between gap-3"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="text-xs text-muted">
-                      Bacalah ayat ini dengan tartil, lalu tandai status bacaanmu:
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {/* Tombol Tandai Perlu Diperiksa */}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateVerseStatus(verse.number, "perlu_diperiksa", true)
-                        }
-                        className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
-                          savedStatus === "perlu_diperiksa"
-                            ? "bg-amber-100 text-amber-900 border-amber-300"
-                            : "bg-surface hover:bg-amber-50 text-amber-800 border-amber-200"
-                        }`}
-                      >
-                        <AlertCircle size={14} />
-                        <span>Perlu Diperiksa</span>
-                      </button>
-
-                      {/* Reset ke Belum Dibaca jika sudah pernah ditandai */}
-                      {(savedStatus === "selesai" ||
-                        savedStatus === "perlu_diperiksa") && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateVerseStatus(verse.number, "sedang_dibaca", false)
-                          }
-                          className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium bg-background hover:bg-border/40 text-muted border border-border transition-colors cursor-pointer"
-                        >
-                          <RotateCcw size={13} />
-                          <span>Reset Status</span>
-                        </button>
-                      )}
-
-                      {/* Tombol Utama: Tandai Selesai & Lanjut Ayat Berikutnya */}
-                      <button
-                        type="button"
-                        onClick={() => updateVerseStatus(verse.number, "selesai", true)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-primary hover:bg-primary-light text-white transition-colors cursor-pointer shadow-2xs"
-                      >
-                        <CheckCircle2 size={15} />
-                        <span>
-                          {index < verses.length - 1
-                            ? "Selesai & Lanjut Ayat Berikutnya"
-                            : "Tandai Selesai Ayat Terakhir"}
-                        </span>
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
-
-        {/* Penutup Lembar Mushaf: Tombol Akhiri Sesi & Lihat Hasil */}
-        <div className="px-4 sm:px-8 py-6 bg-[#F8F7F2]/60 border-t border-border/80 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-0.5">
-            <p className="text-sm font-bold text-text">
-              Selesaikan Sesi Murajaah {range.surahName}
-            </p>
-            <p className="text-xs text-muted">
-              Progress saat ini: {progressStats.completedCount} dari{" "}
-              {progressStats.totalCount} ayat selesai ({progressStats.percentage}%).
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleCompleteSession}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 bg-primary hover:bg-primary-light text-white rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer shrink-0"
+      {/* Basmalah Pembuka (opsional, bukan ayat yang diuji) */}
+      {showBasmalah && (
+        <div className="bg-surface border border-border rounded-2xl py-4 px-4 text-center">
+          <p
+            className="arabic-text text-2xl sm:text-3xl text-text !text-center"
+            lang="ar"
+            dir="rtl"
           >
-            <CheckCircle2 size={16} />
-            <span>Selesai &amp; Lihat Hasil Murajaah</span>
-          </button>
-        </div>
-      </section>
-
-      {/* ====================================================================
-          3. CATATAN PERSIAPAN INTEGRASI AI VOICE CORRECTION (Requirement 8)
-      ==================================================================== */}
-      {showVoicePrepInfo && (
-        <div className="mt-4 p-4 rounded-2xl bg-surface border border-border text-xs text-muted flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="font-semibold text-text flex items-center gap-2">
-              <Mic size={14} className="text-primary" />
-              <span>Persiapan Koreksi Suara AI (Tahap Berikutnya)</span>
-              <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-primary/10 text-primary">
-                Status: {voiceSessionState.integrationStatus}
-              </span>
-            </div>
-            <p className="leading-relaxed">
-              Struktur state sesi dan ayat (`VerseSessionItemState` &amp; `VoiceCorrectionSessionState`)
-              telah disiapkan untuk diintegrasikan dengan layanan Speech-to-Text dan AI koreksi bacaan.
-              Saat ini evaluasi bacaan dilakukan secara mandiri per ayat.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowVoicePrepInfo(false)}
-            className="text-xs font-semibold text-primary hover:underline shrink-0 self-end sm:self-center cursor-pointer"
-          >
-            Tutup info
-          </button>
+            {BASMALAH_TEXT}
+          </p>
         </div>
       )}
 
-      {/* ====================================================================
-          4. BOTTOM NAVIGATION BAR: KONTROL CEPAT ANTAR AYAT (NYAMAN DI HP)
-      ==================================================================== */}
-      <div className="fixed bottom-16 lg:bottom-4 inset-x-0 z-30 px-4 pointer-events-none">
-        <div className="max-w-3xl mx-auto bg-surface/95 backdrop-blur-md border border-border rounded-2xl px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 pointer-events-auto">
-          {/* Navigasi Ayat Sebelumnya */}
-          <button
-            type="button"
-            onClick={() => focusVerseAtIndex(activeVerseIndex - 1, true)}
-            disabled={activeVerseIndex <= 0}
-            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold text-text hover:bg-primary/[0.05] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            <ChevronLeft size={16} />
-            <span className="hidden sm:inline">Sebelumnya</span>
-          </button>
+      {/* Murajaah Reader Interaktif Per Huruf (Ayat tidak langsung terlihat penuh) */}
+      {activeVerse && (
+        <MurajaahReader
+          key={activeVerse.key}
+          verse={activeVerse}
+          verseOrder={activeVerseIndex + 1}
+          totalVerses={verses.length}
+          completedVersesCount={completedVersesCount}
+          scaleClass={SCALE_CLASS[scale]}
+          showTranslation={showTranslation}
+          hasNextVerse={activeVerseIndex < verses.length - 1}
+          initialCompleted={verseStates[activeVerse.number]?.status === "selesai"}
+          onVerseCompleted={handleVerseCompleted}
+          onMarkNeedsReview={handleMarkNeedsReview}
+          onResetVerse={handleResetVerseStatus}
+          onNextVerse={() => focusVerseAtIndex(activeVerseIndex + 1)}
+          onFinishSession={handleFinishSession}
+        />
+      )}
 
-          {/* Indikator Tengah & Tombol Cepat Tandai Selesai */}
-          <div className="flex items-center gap-2 sm:gap-3">
-            <span className="text-xs font-medium text-muted hidden md:inline">
-              Ayat <strong className="text-text">{activeVerse?.number}</strong> (
-              {activeVerseIndex + 1}/{verses.length})
-            </span>
-
-            {activeVerse && (
-              <button
-                type="button"
-                onClick={() => updateVerseStatus(activeVerse.number, "selesai", true)}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-primary hover:bg-primary-light text-white transition-colors cursor-pointer"
-              >
-                <Check size={14} />
-                <span>Selesai Ayat {activeVerse.number}</span>
-              </button>
+      {/* Navigasi Antar Ayat Tanpa Membocorkan Teks Ayat Belum Dibaca */}
+      <section
+        aria-label="Navigasi urutan ayat"
+        className="bg-surface border border-border rounded-2xl p-4 sm:p-5 space-y-3"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-xs font-semibold text-text">
+            Daftar Ayat ({verses.length})
+            {needsReviewCount > 0 && (
+              <span className="ml-2 text-amber-700 font-normal">
+                • {needsReviewCount} perlu diulang
+              </span>
             )}
-
-            <button
-              type="button"
-              onClick={handleToggleVoicePrep}
-              className={`p-2 rounded-xl border text-xs transition-colors cursor-pointer ${
-                voiceSessionState.isMicEnabled
-                  ? "bg-primary/10 text-primary border-primary/30"
-                  : "bg-background text-muted hover:text-text border-border"
-              }`}
-              title="Info kesiapan integrasi koreksi suara AI"
-              aria-label="Info kesiapan integrasi koreksi suara AI"
-            >
-              <Mic size={15} />
-            </button>
-
-            <button
-              type="button"
-              onClick={handleResetSession}
-              className="p-2 rounded-xl bg-background hover:bg-border/40 text-muted hover:text-text border border-border transition-colors cursor-pointer"
-              title="Ulangi sesi dari ayat pertama"
-              aria-label="Ulangi sesi dari ayat pertama"
-            >
-              <RotateCcw size={14} />
-            </button>
           </div>
 
-          {/* Navigasi Ayat Berikutnya */}
-          <button
-            type="button"
-            onClick={() => focusVerseAtIndex(activeVerseIndex + 1, true)}
-            disabled={activeVerseIndex >= verses.length - 1}
-            className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold text-text hover:bg-primary/[0.05] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
-          >
-            <span className="hidden sm:inline">Berikutnya</span>
-            <ChevronRight size={16} />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => focusVerseAtIndex(activeVerseIndex - 1)}
+              disabled={activeVerseIndex <= 0}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-border text-text hover:bg-primary/[0.05] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <ChevronLeft size={14} />
+              <span>Sebelumnya</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => focusVerseAtIndex(activeVerseIndex + 1)}
+              disabled={activeVerseIndex >= verses.length - 1}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-background border border-border text-text hover:bg-primary/[0.05] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              <span>Berikutnya</span>
+              <ChevronRight size={14} />
+            </button>
+          </div>
         </div>
-      </div>
+
+        <div className="flex flex-wrap gap-2">
+          {verses.map((v, idx) => {
+            const st = verseStates[v.number]?.status ?? "belum_dibaca";
+            const isCurrent = idx === activeVerseIndex;
+
+            return (
+              <button
+                key={v.key}
+                type="button"
+                onClick={() => focusVerseAtIndex(idx)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  isCurrent
+                    ? "bg-primary text-white border-primary"
+                    : st === "selesai"
+                    ? "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800"
+                    : st === "perlu_diperiksa"
+                    ? "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800"
+                    : "bg-background text-muted border-border hover:text-text"
+                }`}
+              >
+                {st === "selesai" && !isCurrent && (
+                  <CheckCircle2 size={12} className="shrink-0" />
+                )}
+                {st === "perlu_diperiksa" && !isCurrent && (
+                  <AlertCircle size={12} className="shrink-0" />
+                )}
+                <span>Ayat {v.number}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
     </div>
   );
 }

@@ -42,9 +42,13 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     if (!isLoading && !isAuthenticated) {
-      router.push("/login");
+      const target =
+        pathname && pathname !== "/dashboard"
+          ? `/login?next=${encodeURIComponent(pathname)}`
+          : "/login";
+      router.push(target);
     }
-  }, [isAuthenticated, isLoading, router]);
+  }, [isAuthenticated, isLoading, pathname, router]);
 
   if (isLoading) {
     return (

@@ -1,3 +1,22 @@
+/**
+ * Status bacaan untuk setiap unit huruf Arab dalam Murajaah interaktif.
+ */
+export type LetterRecitationStatus =
+  | "waiting"
+  | "listening"
+  | "correct"
+  | "incorrect"
+  | "completed";
+
+/**
+ * Status sesi interaktif pada satu ayat.
+ */
+export type VerseSessionPhase =
+  | "waiting"
+  | "listening"
+  | "incorrect"
+  | "completed";
+
 export type MurajaahMode = "hafalan" | "bantuan" | "sambung";
 
 /**

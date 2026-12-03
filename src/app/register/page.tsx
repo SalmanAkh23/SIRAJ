@@ -1,13 +1,23 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import Logo from "@/components/logo";
-import { Eye, EyeOff } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff } from "lucide-react";
 
-export default function RegisterPage() {
+function resolveSafeNext(nextParam: string | null): string {
+  if (!nextParam || !nextParam.startsWith("/") || nextParam.startsWith("//")) {
+    return "/dashboard";
+  }
+  if (nextParam.startsWith("/login") || nextParam.startsWith("/register")) {
+    return "/dashboard";
+  }
+  return nextParam;
+}
+
+function RegisterFormContent() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -18,13 +28,17 @@ export default function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false);
   const { register, isAuthenticated, isLoading } = useAuth();
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const rawNext = searchParams.get("next");
+  const redirectTarget = resolveSafeNext(rawNext);
+  const loginHref = rawNext ? `/login?next=${encodeURIComponent(redirectTarget)}` : "/login";
 
-  // Jika sudah login, langsung ke dashboard
+  // Jika sudah login, langsung ke tujuan atau dashboard
   useEffect(() => {
     if (!isLoading && isAuthenticated) {
-      router.replace("/dashboard");
+      router.replace(redirectTarget);
     }
-  }, [isAuthenticated, isLoading, router]);
+  }, [isAuthenticated, isLoading, redirectTarget, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -53,7 +67,7 @@ export default function RegisterPage() {
     try {
       setLoading(true);
       await register(name, email, password);
-      router.push("/dashboard");
+      router.push(redirectTarget);
     } catch {
       setError("Terjadi kesalahan. Silakan coba lagi.");
     } finally {
@@ -81,10 +95,17 @@ export default function RegisterPage() {
       {/* Right - Form */}
       <div className="flex-1 flex items-center justify-center p-6 sm:p-10">
         <div className="w-full max-w-md">
-          <div className="lg:hidden mb-8">
-            <Link href="/" className="inline-flex items-center gap-2.5 text-primary font-bold text-xl tracking-tight">
+          <div className="flex items-center justify-between mb-6">
+            <Link href="/" className="lg:hidden inline-flex items-center gap-2.5 text-primary font-bold text-xl tracking-tight">
               <Logo size={32} />
               SIRAJ
+            </Link>
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 text-sm text-muted hover:text-text transition-colors"
+            >
+              <ArrowLeft size={15} />
+              Kembali ke Beranda
             </Link>
           </div>
 
@@ -142,6 +163,7 @@ export default function RegisterPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? "Sembunyikan password" : "Lihat password"}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-text transition-colors"
                 >
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -186,12 +208,20 @@ export default function RegisterPage() {
 
           <p className="mt-6 text-center text-sm text-muted">
             Sudah punya akun?{" "}
-            <Link href="/login" className="text-primary font-medium hover:text-primary-light transition-colors">
+            <Link href={loginHref} className="text-primary font-medium hover:text-primary-light transition-colors">
               Masuk
             </Link>
           </p>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-background" />}>
+      <RegisterFormContent />
+    </Suspense>
   );
 }
