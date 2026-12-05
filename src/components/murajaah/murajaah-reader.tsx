@@ -1,11 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   AlertCircle,
   CheckCircle2,
   ChevronRight,
-  Keyboard,
   Mic,
   MicOff,
   Pause,
@@ -14,16 +13,12 @@ import {
 } from "lucide-react";
 import type { QuranVerse } from "@/lib/quran-api";
 import { toArabicDigits } from "@/lib/quran-api";
-import type {
-  LetterRecitationStatus,
-  VerseSessionPhase,
-} from "@/lib/murajaah-types";
+import type { VerseSessionPhase } from "@/lib/murajaah-types";
 import {
-  extractNormalizedSpokenLetters,
-  groupUnitsByWord,
-  matchSequentialRecitationStep,
-  tokenizeArabicUnits,
-  type ArabicLetterUnit,
+  extractSpokenArabicWords,
+  matchContinuousRecitation,
+  tokenizeAyahWords,
+  type AyahWordToken,
 } from "@/lib/murajaah-arabic";
 import {
   createArabicSpeechRecognizer,
@@ -75,49 +70,56 @@ export default function MurajaahReader({
   onNextVerse,
   onFinishSession,
 }: MurajaahReaderProps) {
-  const units = useMemo(() => tokenizeArabicUnits(verse.arabic), [verse.arabic]);
-  const wordGroups = useMemo(() => groupUnitsByWord(units), [units]);
+  const words = useMemo(() => tokenizeAyahWords(verse.arabic), [verse.arabic]);
 
-  // State pembacaan bertahap per huruf
-  const [activeIndex, setActiveIndex] = useState<number>(() =>
-    initialCompleted ? units.length : 0
+  // Progres bacaan real-time mengikuti suara pengguna
+  const [matchedCount, setMatchedCount] = useState<number>(() =>
+    initialCompleted ? words.length : 0
   );
   const [hasError, setHasError] = useState<boolean>(false);
+  const [heardMismatchText, setHeardMismatchText] = useState<string>("");
+  const [lastHeardSnippet, setLastHeardSnippet] = useState<string>("");
   const [mistakesCount, setMistakesCount] = useState<number>(0);
   const [spokenLog, setSpokenLog] = useState<string[]>([]);
   const [statusFeedback, setStatusFeedback] = useState<string>(
     initialCompleted
       ? "Ayat ini telah selesai dibaca."
-      : "Tekan Mulai Membaca dan lafadzkan ayat secara bertahap."
+      : "Teks ayat disembunyikan. Tekan Mulai Membaca lalu baca ayat secara normal."
   );
 
-  // State Speech Recognition / Mikrofon
+  // State Speech Recognition
   const [speechStatus, setSpeechStatus] = useState<SpeechEngineStatus>("idle");
-  const [speechMessage, setSpeechMessage] = useState<string>("");
-  const [showManualFallback, setShowManualFallback] = useState<boolean>(false);
-  const [manualInput, setManualInput] = useState<string>("");
+  const [speechEngineInfo, setSpeechEngineInfo] = useState<string>("");
+  const [fallbackArabicInput, setFallbackArabicInput] = useState<string>("");
 
-  // State Audio Referensi Qari
+  // Audio referensi Qari
   const [isPlayingAudio, setIsPlayingAudio] = useState<boolean>(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Refs untuk menjaga konsistensi callback Speech Recognition tanpa stale closure
+  // Refs untuk callback Speech Recognition tanpa stale closure
   const recognizerRef = useRef<ArabicSpeechRecognizer | null>(null);
-  const activeIndexRef = useRef<number>(activeIndex);
-  const unitsRef = useRef<ArabicLetterUnit[]>(units);
-  const consumedSlotLettersRef = useRef<Map<number, number>>(new Map());
-  const interimErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const matchedCountRef = useRef<number>(matchedCount);
+  const wordsRef = useRef<AyahWordToken[]>(words);
+  const consumedSlotWordsRef = useRef<Map<number, number>>(new Map());
+  const interimErrorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
   const completedEmittedRef = useRef<boolean>(initialCompleted);
 
   useEffect(() => {
-    activeIndexRef.current = activeIndex;
-  }, [activeIndex]);
+    matchedCountRef.current = matchedCount;
+  }, [matchedCount]);
 
   useEffect(() => {
-    unitsRef.current = units;
-  }, [units]);
+    wordsRef.current = words;
+  }, [words]);
 
-  const capabilities = useMemo(() => detectSpeechCapabilities(), []);
+  const emptySubscribe = useCallback(() => () => {}, []);
+  const activeEngineName = useSyncExternalStore(
+    emptySubscribe,
+    () => detectSpeechCapabilities().activeEngineName,
+    () => "Memeriksa engine pengenalan suara..."
+  );
 
   const clearInterimTimer = () => {
     if (interimErrorTimerRef.current) {
@@ -126,7 +128,6 @@ export default function MurajaahReader({
     }
   };
 
-  // Bersihkan resource mikrofon & audio saat ganti ayat atau keluar halaman
   useEffect(() => {
     return () => {
       clearInterimTimer();
@@ -139,19 +140,24 @@ export default function MurajaahReader({
     };
   }, []);
 
-  const isCompleted = units.length > 0 && activeIndex >= units.length;
+  const isCompleted = words.length > 0 && matchedCount >= words.length;
   const isListening =
     speechStatus === "listening" || speechStatus === "starting";
+  const isSpeechBlocked =
+    speechStatus === "unsupported" ||
+    speechStatus === "permission_denied" ||
+    speechStatus === "mic_unavailable";
 
-  const versePhase: VerseSessionPhase = isCompleted
+  const phase: VerseSessionPhase = isCompleted
     ? "completed"
+    : isSpeechBlocked
+    ? "unsupported"
     : hasError
     ? "incorrect"
     : isListening
     ? "listening"
-    : "waiting";
+    : "ready";
 
-  // Emisi event ke parent ketika seluruh huruf pada ayat selesai dibaca
   useEffect(() => {
     if (isCompleted && !completedEmittedRef.current) {
       completedEmittedRef.current = true;
@@ -160,8 +166,8 @@ export default function MurajaahReader({
       onVerseCompleted({
         verseKey: verse.key,
         verseNumber: verse.number,
-        totalUnits: units.length,
-        completedUnits: units.length,
+        totalUnits: words.length,
+        completedUnits: words.length,
         mistakesCount,
         transcript: spokenLog.join(" "),
         isCompleted: true,
@@ -172,145 +178,170 @@ export default function MurajaahReader({
     mistakesCount,
     onVerseCompleted,
     spokenLog,
-    units.length,
     verse.key,
     verse.number,
+    words.length,
   ]);
 
-  const applySpokenInput = useCallback(
+  const processSpeechAlternatives = useCallback(
     (
-      rawAlternatives: string[],
+      alternatives: string[],
       options: { slotIndex?: number; isFinal: boolean }
     ) => {
-      const currentUnits = unitsRef.current;
-      const currentIdx = activeIndexRef.current;
-
-      if (currentIdx >= currentUnits.length) return;
+      const currentWords = wordsRef.current;
+      const currentMatched = matchedCountRef.current;
+      if (currentMatched >= currentWords.length) return;
 
       const slotIndex = options.slotIndex;
-      const alreadyConsumed =
+      const prevConsumed =
         slotIndex !== undefined
-          ? consumedSlotLettersRef.current.get(slotIndex) ?? 0
+          ? consumedSlotWordsRef.current.get(slotIndex) ?? 0
           : 0;
 
-      const targetNorm = currentUnits[currentIdx]?.normalizedChar;
+      let bestResult: ReturnType<typeof matchContinuousRecitation> | null = null;
+      let bestSpokenAllCount = 0;
+      let bestDeltaText = "";
 
-      // Pilih alternatif transkripsi terbaik yang cocok dengan target berurutan dari activeIndex
-      let chosenMatch = null as ReturnType<
-        typeof matchSequentialRecitationStep
-      > | null;
-      let chosenDeltaSpeech = "";
-      let chosenTotalLetters = 0;
+      for (const candidate of alternatives) {
+        if (!candidate.trim()) continue;
+        const spokenList = extractSpokenArabicWords(candidate);
+        if (spokenList.length === 0) continue;
 
-      for (const candidateRaw of rawAlternatives) {
-        if (!candidateRaw.trim()) continue;
-        const allLetters = extractNormalizedSpokenLetters(
-          candidateRaw,
-          targetNorm
-        );
-        if (allLetters.length === 0) continue;
+        const deltaList =
+          slotIndex !== undefined ? spokenList.slice(prevConsumed) : spokenList;
+        if (deltaList.length === 0) continue;
 
-        const deltaLetters =
-          slotIndex !== undefined
-            ? allLetters.slice(alreadyConsumed)
-            : allLetters;
-        if (deltaLetters.length === 0) continue;
-
-        const deltaText = deltaLetters.join("");
-        const result = matchSequentialRecitationStep(
-          currentUnits,
-          currentIdx,
+        const deltaText = deltaList.join(" ");
+        const res = matchContinuousRecitation(
+          currentWords,
+          currentMatched,
           deltaText
         );
 
-        if (
-          !chosenMatch ||
-          result.matchedIndices.length > chosenMatch.matchedIndices.length ||
-          (result.outcome !== "incorrect" && chosenMatch.outcome === "incorrect")
-        ) {
-          chosenMatch = result;
-          chosenDeltaSpeech = deltaText;
-          chosenTotalLetters = allLetters.length;
+        const rank = (r: ReturnType<typeof matchContinuousRecitation>) => {
+          if (r.outcome === "completed") return 1000 + r.matchedIndices.length;
+          if (r.outcome === "advanced") return 500 + r.matchedIndices.length;
+          if (r.outcome === "reanchored_partial") return 300;
+          if (r.outcome === "partial_then_incorrect") {
+            return 200 + r.matchedIndices.length;
+          }
+          return 0;
+        };
+
+        if (!bestResult || rank(res) > rank(bestResult)) {
+          bestResult = res;
+          bestSpokenAllCount = spokenList.length;
+          bestDeltaText = deltaText;
         }
       }
 
-      if (!chosenMatch || chosenMatch.outcome === "empty") {
-        return;
+      if (!bestResult || bestResult.outcome === "empty") return;
+
+      if (bestDeltaText) {
+        setLastHeardSnippet(bestDeltaText);
       }
 
-      // Kasus 1: Minimal ada huruf yang cocok berurutan dari activeIndex
-      if (chosenMatch.matchedIndices.length > 0) {
+      // 1. Bacaan berkesinambungan cocok sebagian atau seluruh sisa ayat
+      if (
+        bestResult.outcome === "advanced" ||
+        bestResult.outcome === "completed"
+      ) {
         clearInterimTimer();
-        const nextIdx = chosenMatch.nextIndex;
-        activeIndexRef.current = nextIdx;
-        setActiveIndex(nextIdx);
+        matchedCountRef.current = bestResult.nextMatchedCount;
+        setMatchedCount(bestResult.nextMatchedCount);
+        setHasError(false);
+        setHeardMismatchText("");
+        setSpokenLog((prev) => [...prev, bestDeltaText]);
 
         if (slotIndex !== undefined) {
-          if (chosenMatch.incorrectIndex === null) {
-            consumedSlotLettersRef.current.set(slotIndex, chosenTotalLetters);
-          } else {
-            // Hanya konsumsi huruf sampai sebelum titik ketidaksesuaian
-            consumedSlotLettersRef.current.set(
-              slotIndex,
-              alreadyConsumed + chosenMatch.matchedIndices.length
-            );
-          }
-        }
-
-        setSpokenLog((prev) =>
-          chosenDeltaSpeech ? [...prev, chosenDeltaSpeech] : prev
-        );
-
-        if (chosenMatch.outcome === "completed") {
-          setHasError(false);
-          setStatusFeedback("Alhamdulillah, bacaan selesai.");
-          return;
-        }
-
-        if (chosenMatch.outcome === "partial_then_incorrect") {
-          setHasError(true);
-          setMistakesCount((c) => c + 1);
-          setStatusFeedback(
-            `Sebagian huruf benar, berhenti pada huruf ${
-              chosenMatch.expectedDisplay ?? ""
-            } (${chosenMatch.receivedChar ?? "?"}). Silakan ulangi.`
+          consumedSlotWordsRef.current.set(
+            slotIndex,
+            prevConsumed + bestResult.consumedSpokenWords
           );
-          return;
         }
 
-        setHasError(false);
-        setStatusFeedback(
-          `Bagus! Lanjut ke huruf berikutnya (${nextIdx + 1} / ${
-            currentUnits.length
-          }).`
-        );
+        if (bestResult.outcome === "completed") {
+          setStatusFeedback("Alhamdulillah, seluruh ayat terbaca dengan benar.");
+        } else {
+          setStatusFeedback(
+            `Terekam ${bestResult.nextMatchedCount} dari ${currentWords.length} bagian ayat. Lanjutkan bacaanmu...`
+          );
+        }
         return;
       }
 
-      // Kasus 2: Tidak ada kecocokan pada huruf aktif (`incorrect`)
-      if (chosenMatch.outcome === "incorrect") {
-        const markIncorrectNow = () => {
+      // 2. Pengguna mengulang frase yang sebelumnya sudah benar (belum mencapai cursor aktif)
+      if (bestResult.outcome === "reanchored_partial") {
+        clearInterimTimer();
+        setHasError(false);
+        if (slotIndex !== undefined && options.isFinal) {
+          consumedSlotWordsRef.current.set(slotIndex, bestSpokenAllCount);
+        }
+        setStatusFeedback("Melanjutkan pengulangan bacaan...");
+        return;
+      }
+
+      // 3. Sebagian cocok lalu menemui kata tidak sesuai -> majukan yang cocok saja, tahan pada kata salah
+      if (bestResult.outcome === "partial_then_incorrect") {
+        clearInterimTimer();
+        matchedCountRef.current = bestResult.nextMatchedCount;
+        setMatchedCount(bestResult.nextMatchedCount);
+        setSpokenLog((prev) => [...prev, bestDeltaText]);
+
+        const flagMismatch = () => {
           setHasError(true);
+          setHeardMismatchText(bestResult?.receivedText ?? "");
           setMistakesCount((c) => c + 1);
           setStatusFeedback(
-            `Belum tepat pada huruf ke-${currentIdx + 1}. Ulangi huruf yang berwarna merah.`
+            "Ada ketidaksesuaian pada bagian berwarna merah. Ulangi bagian tersebut agar progres berlanjut."
+          );
+        };
+
+        if (options.isFinal) {
+          if (slotIndex !== undefined) {
+            consumedSlotWordsRef.current.set(slotIndex, bestSpokenAllCount);
+          }
+          flagMismatch();
+        } else {
+          if (slotIndex !== undefined) {
+            consumedSlotWordsRef.current.set(
+              slotIndex,
+              prevConsumed + Math.max(0, bestResult.consumedSpokenWords - 1)
+            );
+          }
+          interimErrorTimerRef.current = setTimeout(() => {
+            if (matchedCountRef.current === bestResult?.nextMatchedCount) {
+              flagMismatch();
+            }
+          }, 700);
+        }
+        return;
+      }
+
+      // 4. Tidak sesuai pada bagian aktif (`incorrect`) -> jangan majukan progres
+      if (bestResult.outcome === "incorrect") {
+        const flagIncorrect = () => {
+          setHasError(true);
+          setHeardMismatchText(bestResult?.receivedText ?? "");
+          setMistakesCount((c) => c + 1);
+          setStatusFeedback(
+            "Bacaan belum sesuai target berwarna merah. Ulangi bagian ini untuk melanjutkan."
           );
         };
 
         if (options.isFinal) {
           clearInterimTimer();
           if (slotIndex !== undefined) {
-            consumedSlotLettersRef.current.set(slotIndex, chosenTotalLetters);
+            consumedSlotWordsRef.current.set(slotIndex, bestSpokenAllCount);
           }
-          markIncorrectNow();
+          flagIncorrect();
         } else {
-          // Tunggu sebentar untuk interim agar engine sempat menyempurnakan suku kata Arab
           clearInterimTimer();
           interimErrorTimerRef.current = setTimeout(() => {
-            if (activeIndexRef.current === currentIdx) {
-              markIncorrectNow();
+            if (matchedCountRef.current === currentMatched) {
+              flagIncorrect();
             }
-          }, 600);
+          }, 700);
         }
       }
     },
@@ -323,42 +354,34 @@ export default function MurajaahReader({
     if (isListening) {
       clearInterimTimer();
       recognizerRef.current?.stop();
-      setStatusFeedback("Bacaan dijeda. Tekan Mulai Membaca untuk melanjutkan.");
+      setStatusFeedback("Mikrofon dijeda. Tekan Mulai Membaca untuk melanjutkan.");
       return;
     }
 
-    // Hentikan audio Qari bila sedang diputar agar mikrofon tidak menangkap audio speaker
     if (audioRef.current && isPlayingAudio) {
       audioRef.current.pause();
       setIsPlayingAudio(false);
     }
 
-    consumedSlotLettersRef.current.clear();
+    consumedSlotWordsRef.current.clear();
 
     if (!recognizerRef.current) {
       recognizerRef.current = createArabicSpeechRecognizer({
         onStatusChange: (status, message) => {
           setSpeechStatus(status);
-          if (message) setSpeechMessage(message);
-          if (
-            status === "unsupported" ||
-            status === "permission_denied" ||
-            status === "mic_unavailable"
-          ) {
-            setShowManualFallback(true);
-          }
+          if (message) setSpeechEngineInfo(message);
         },
         onTranscript: (ev: SpeechTranscriptEvent) => {
           const candidates =
             ev.alternatives.length > 0 ? ev.alternatives : [ev.transcript];
-          applySpokenInput(candidates, {
+          processSpeechAlternatives(candidates, {
             slotIndex: ev.slotIndex,
             isFinal: ev.isFinal,
           });
         },
         onSilence: () => {
           setStatusFeedback(
-            "Suara belum terdengar jelas. Silakan baca huruf target dengan jelas."
+            "Belum ada suara bacaan yang tertangkap. Bacalah ayat dengan suara jelas dekat mikrofon."
           );
         },
       });
@@ -370,25 +393,27 @@ export default function MurajaahReader({
   const handleRepeatVerse = () => {
     clearInterimTimer();
     recognizerRef.current?.stop();
-    consumedSlotLettersRef.current.clear();
+    consumedSlotWordsRef.current.clear();
     completedEmittedRef.current = false;
-    activeIndexRef.current = 0;
-    setActiveIndex(0);
+    matchedCountRef.current = 0;
+    setMatchedCount(0);
     setHasError(false);
+    setHeardMismatchText("");
+    setLastHeardSnippet("");
     setMistakesCount(0);
     setSpokenLog([]);
-    setManualInput("");
+    setFallbackArabicInput("");
     setStatusFeedback(
-      "Ayat diulang dari huruf pertama. Tekan Mulai Membaca untuk memulai."
+      "Teks ayat disembunyikan kembali. Tekan Mulai Membaca untuk mengulang ayat ini."
     );
     onResetVerse?.(verse.number);
   };
 
-  const handleManualSubmit = (e: React.FormEvent) => {
+  const handleFallbackTextSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualInput.trim() || isCompleted) return;
-    applySpokenInput([manualInput], { isFinal: true });
-    setManualInput("");
+    if (!fallbackArabicInput.trim() || isCompleted) return;
+    processSpeechAlternatives([fallbackArabicInput], { isFinal: true });
+    setFallbackArabicInput("");
   };
 
   const toggleReferenceAudio = () => {
@@ -413,41 +438,38 @@ export default function MurajaahReader({
     }
   };
 
-  const resolveUnitStatus = (unitIndex: number): LetterRecitationStatus => {
-    if (isCompleted || unitIndex < activeIndex) return "correct";
-    if (unitIndex === activeIndex) {
-      if (hasError) return "incorrect";
-      if (isListening) return "listening";
-      return "waiting";
-    }
-    return "waiting";
-  };
-
-  const statusBadgeConfig = {
-    waiting: {
-      label: "Menunggu Bacaan",
-      className: "bg-background text-muted border-border",
+  const statusBadge = {
+    ready: {
+      label: "Siap Membaca",
+      cls: "bg-background text-muted border-border",
     },
     listening: {
       label: "Mendengarkan...",
-      className: "bg-primary/10 text-primary border-primary/25",
+      cls: "bg-primary/10 text-primary border-primary/25",
     },
     incorrect: {
-      label: "Ulangi Huruf Ini",
-      className: "bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-700",
+      label: "Perlu Diulang",
+      cls: "bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-700",
     },
     completed: {
-      label: "Bacaan Selesai",
-      className: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700",
+      label: "Ayat Selesai",
+      cls: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-700",
     },
-  }[versePhase];
+    unsupported: {
+      label: "Mikrofon / ASR Tidak Aktif",
+      cls: "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800",
+    },
+  }[phase];
+
+  const revealedWords = words.slice(0, matchedCount);
+  const errorWord = hasError ? words[matchedCount] : undefined;
 
   return (
     <section
-      aria-label={`Latihan Murajaah Ayat ${verse.number}`}
+      aria-label={`Murajaah Ayat ${verse.number}`}
       className="bg-surface border border-border rounded-2xl overflow-hidden"
     >
-      {/* Header Ayat & Status */}
+      {/* Header Ayat */}
       <div className="px-4 sm:px-6 py-4 border-b border-border/80 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 flex-wrap">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-primary text-white">
@@ -458,18 +480,18 @@ export default function MurajaahReader({
           </span>
 
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${statusBadgeConfig.className}`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border ${statusBadge.cls}`}
           >
-            {versePhase === "listening" && (
+            {phase === "listening" && (
               <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
             )}
-            {versePhase === "completed" && (
+            {phase === "completed" && (
               <CheckCircle2 size={13} className="shrink-0" />
             )}
-            {versePhase === "incorrect" && (
+            {(phase === "incorrect" || phase === "unsupported") && (
               <AlertCircle size={13} className="shrink-0" />
             )}
-            <span>{statusBadgeConfig.label}</span>
+            <span>{statusBadge.label}</span>
           </span>
         </div>
 
@@ -493,7 +515,6 @@ export default function MurajaahReader({
             type="button"
             onClick={handleRepeatVerse}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-background hover:bg-border/40 text-muted hover:text-text border border-border transition-colors cursor-pointer"
-            title="Ulangi ayat ini dari huruf awal"
           >
             <RotateCcw size={13} />
             <span className="hidden sm:inline">Ulangi</span>
@@ -501,11 +522,11 @@ export default function MurajaahReader({
         </div>
       </div>
 
-      {/* Progress Per Huruf */}
+      {/* Bar Progress Bacaan */}
       <div className="px-4 sm:px-6 py-3.5 bg-background/40 border-b border-border/60">
         <MurajaahProgress
-          completedUnitsCount={activeIndex}
-          totalUnitsCount={units.length}
+          matchedWordsCount={matchedCount}
+          totalWordsCount={words.length}
           hasActiveError={hasError}
           currentVerseOrder={verseOrder}
           totalVersesCount={totalVerses}
@@ -513,7 +534,7 @@ export default function MurajaahReader({
         />
       </div>
 
-      {/* Area Bacaan Bertahap Per Huruf (RTL) */}
+      {/* Konten Utama Mushaf Bertahap */}
       <div className="px-4 sm:px-8 py-8 sm:py-10">
         {isCompleted ? (
           <div className="space-y-6 text-center">
@@ -528,13 +549,13 @@ export default function MurajaahReader({
             <div className="max-w-lg mx-auto rounded-xl bg-emerald-50/70 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 p-5 space-y-4">
               <div className="space-y-1">
                 <p className="text-base font-bold text-emerald-800 dark:text-emerald-300">
-                  Alhamdulillah, bacaan selesai.
+                  Alhamdulillah, bacaan ayat selesai.
                 </p>
-                <p className="text-xs text-emerald-700/80 dark:text-emerald-300/80">
-                  {units.length} huruf terbaca berurutan •{" "}
+                <p className="text-xs text-emerald-700/85 dark:text-emerald-300/85">
+                  Seluruh {words.length} bagian ayat telah terbaca berurutan •{" "}
                   {mistakesCount === 0
-                    ? "Tanpa kesalahan"
-                    : `${mistakesCount} kali koreksi ulang`}
+                    ? "Tanpa koreksi ulang"
+                    : `${mistakesCount} kali perbaikan bacaan`}
                 </p>
               </div>
 
@@ -571,90 +592,107 @@ export default function MurajaahReader({
             </div>
           </div>
         ) : (
-          <div className="space-y-6">
-            {/* Token huruf bertahap per kata (tidak membocorkan teks sebelum dibaca) */}
-            <div
-              dir="rtl"
-              lang="ar"
-              className="flex flex-wrap items-center justify-center gap-x-5 gap-y-4 py-2"
-              aria-live="polite"
-            >
-              {wordGroups.map((group) => (
+          <div className="space-y-7">
+            {/* 1. Sebelum membaca: ayat 100% tersembunyi tanpa membocorkan teks target */}
+            {matchedCount === 0 && !hasError ? (
+              <div
+                data-recitation-state="hidden"
+                className="min-h-[140px] flex flex-col items-center justify-center text-center rounded-xl border border-dashed border-border bg-background/50 px-5 py-8 space-y-3"
+              >
                 <div
-                  key={group.wordIndex}
-                  className="inline-flex items-center gap-1.5"
+                  className={`w-12 h-12 rounded-full flex items-center justify-center border ${
+                    isListening
+                      ? "bg-primary/10 border-primary text-primary animate-pulse"
+                      : "bg-surface border-border text-muted"
+                  }`}
                 >
-                  {group.units.map((unit) => {
-                    const status = resolveUnitStatus(unit.index);
-                    const isCurrentSlot = unit.index === activeIndex;
-
-                    if (status === "correct") {
-                      return (
-                        <span
-                          key={unit.index}
-                          data-letter-status="correct"
-                          className={`quran-arabic ${scaleClass} inline-flex items-center justify-center min-w-[2.25rem] px-2 py-1 rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400 !leading-[1.8]`}
-                        >
-                          {unit.display}
-                        </span>
-                      );
-                    }
-
-                    if (status === "incorrect") {
-                      return (
-                        <span
-                          key={unit.index}
-                          data-letter-status="incorrect"
-                          aria-label={`Huruf salah ke-${unit.index + 1}`}
-                          className={`quran-arabic ${scaleClass} inline-flex items-center justify-center min-w-[2.5rem] px-2.5 py-1 rounded-xl border-2 border-rose-500 bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-400 !leading-[1.8]`}
-                        >
-                          {unit.display}
-                        </span>
-                      );
-                    }
-
-                    // WAITING / LISTENING: huruf tetap tersembunyi (_)
-                    return (
-                      <span
-                        key={unit.index}
-                        data-letter-status={status}
-                        aria-label={
-                          isCurrentSlot
-                            ? `Menunggu huruf ke-${unit.index + 1}`
-                            : `Huruf belum dibaca ke-${unit.index + 1}`
-                        }
-                        className={`inline-flex items-center justify-center min-w-[2.1rem] h-11 sm:h-12 px-2 rounded-xl border text-lg sm:text-xl font-bold select-none transition-colors ${
-                          isCurrentSlot
-                            ? isListening
-                              ? "border-primary bg-primary/[0.08] text-primary ring-2 ring-primary/20"
-                              : "border-primary/50 bg-primary/[0.04] text-primary"
-                            : "border-border/80 bg-background text-muted/40"
-                        }`}
-                      >
-                        _
-                      </span>
-                    );
-                  })}
+                  <Mic size={20} />
                 </div>
-              ))}
-            </div>
+                <div className="space-y-1 max-w-md">
+                  <p className="text-sm font-semibold text-text">
+                    {isListening
+                      ? "Mendengarkan bacaanmu..."
+                      : "Teks ayat tersembunyi untuk menjaga hafalan"}
+                  </p>
+                  <p className="text-xs text-muted leading-relaxed">
+                    {isListening
+                      ? "Bacalah ayat ini secara normal dari awal hingga akhir. Teks akan muncul bertahap mengikuti suara bacaanmu."
+                      : "Tekan Mulai Membaca, lalu lafadzkan ayat secara normal tanpa jeda per kata."}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              /* 2. Saat membaca: hanya bagian yang sudah cocok (hijau) + titik salah (merah) yang tampil */
+              <div className="min-h-[140px] rounded-xl border border-border/80 bg-background/35 px-5 sm:px-7 py-6 flex flex-col justify-center">
+                <p
+                  dir="rtl"
+                  lang="ar"
+                  className={`quran-arabic ${scaleClass} !text-right leading-[2.3] select-text`}
+                  aria-live="polite"
+                >
+                  {revealedWords.map((w) => (
+                    <span
+                      key={w.index}
+                      data-token-status="correct"
+                      className="text-emerald-700 dark:text-emerald-400"
+                    >
+                      {w.display}{" "}
+                    </span>
+                  ))}
 
-            {/* Pesan Status Real-Time */}
-            <div className="text-center space-y-1">
+                  {errorWord && (
+                    <span
+                      data-token-status="incorrect"
+                      className="text-rose-600 dark:text-rose-400 bg-rose-500/10 border-b-2 border-rose-500 rounded-md px-1.5 mx-0.5"
+                    >
+                      {errorWord.display}
+                    </span>
+                  )}
+
+                  {isListening && !hasError && (
+                    <span
+                      aria-hidden="true"
+                      className="inline-block align-middle w-2 h-6 bg-primary/70 rounded-full animate-pulse mr-2"
+                    />
+                  )}
+                </p>
+
+                {hasError && heardMismatchText && (
+                  <p className="text-xs text-rose-600 dark:text-rose-400 mt-3 pt-2.5 border-t border-border/60 text-right">
+                    Terdengar: <span dir="rtl" lang="ar" className="font-semibold">{heardMismatchText}</span> — ulangi bagian berwarna merah.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Pesan Status & Hasil Transkripsi Real-time */}
+            <div className="text-center space-y-1.5">
               <p
                 className={`text-xs sm:text-sm font-medium ${
-                  hasError ? "text-rose-600 dark:text-rose-400" : "text-muted"
+                  hasError
+                    ? "text-rose-600 dark:text-rose-400"
+                    : isSpeechBlocked
+                    ? "text-amber-700 dark:text-amber-400"
+                    : "text-muted"
                 }`}
               >
-                {statusFeedback}
+                {speechEngineInfo && isSpeechBlocked
+                  ? speechEngineInfo
+                  : statusFeedback}
               </p>
-              {speechMessage && (
-                <p className="text-xs text-muted/90">{speechMessage}</p>
+
+              {lastHeardSnippet && isListening && (
+                <p className="text-xs text-muted">
+                  Terdeteksi suara:{" "}
+                  <span dir="rtl" lang="ar" className="font-medium text-text">
+                    {lastHeardSnippet}
+                  </span>
+                </p>
               )}
             </div>
 
-            {/* Kontrol Utama Mikrofon */}
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            {/* Tombol Kontrol Mikrofon */}
+            <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={handleToggleListening}
@@ -676,8 +714,8 @@ export default function MurajaahReader({
                   onMarkNeedsReview({
                     verseKey: verse.key,
                     verseNumber: verse.number,
-                    totalUnits: units.length,
-                    completedUnits: activeIndex,
+                    totalUnits: words.length,
+                    completedUnits: matchedCount,
                     mistakesCount,
                     transcript: spokenLog.join(" "),
                     isCompleted: false,
@@ -688,55 +726,47 @@ export default function MurajaahReader({
                 <AlertCircle size={15} />
                 <span>Tandai Perlu Diulang</span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => setShowManualFallback((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-3 rounded-xl text-xs font-medium bg-background hover:bg-border/40 text-muted border border-border transition-colors cursor-pointer"
-                title="Buka input teks Arab alternatif bila mikrofon/speech recognition tidak tersedia"
-              >
-                <Keyboard size={14} />
-                <span>Input Alternatif</span>
-              </button>
             </div>
 
-            {/* Mode Alternatif Jujur (bila Speech Recognition tidak didukung atau izin mikrofon ditolak) */}
-            {showManualFallback && (
-              <div className="max-w-lg mx-auto p-4 rounded-xl bg-background border border-border space-y-2.5">
-                <p className="text-xs text-muted leading-relaxed">
-                  {!capabilities.webSpeechSupported
-                    ? "Browser/WebView ini belum mendukung pengenalan suara Arab langsung. Kamu dapat menguji pencocokan bertahap per huruf dengan mengetik huruf/kata Arab di bawah:"
-                    : "Mode input teks Arab alternatif (menggunakan normalizer & pencocok urutan yang sama):"}
-                </p>
-                <form onSubmit={handleManualSubmit} className="flex gap-2">
+            {/* Fallback Jujur ketika Speech Recognition Tidak Tersedia / Diblokir */}
+            {isSpeechBlocked && (
+              <div className="max-w-xl mx-auto p-4 rounded-xl bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800 space-y-3">
+                <div className="space-y-1">
+                  <p className="text-xs font-semibold text-amber-900 dark:text-amber-300">
+                    Pengenalan Suara Real-Time Tidak Aktif
+                  </p>
+                  <p className="text-xs text-amber-800/90 dark:text-amber-300/90 leading-relaxed">
+                    SIRAJ tidak melakukan simulasi suara palsu. Jika mikrofon ditolak atau browser/WebView ini belum mendukung pengenalan suara Arab (ar-SA), gunakan Chrome/Edge untuk membaca langsung, atau uji logika pencocokan teks Arab di bawah ini secara manual:
+                  </p>
+                </div>
+                <form onSubmit={handleFallbackTextSubmit} className="flex gap-2">
                   <input
                     type="text"
                     dir="rtl"
                     lang="ar"
-                    value={manualInput}
-                    onChange={(e) => setManualInput(e.target.value)}
-                    placeholder="Ketik huruf atau kata Arab..."
+                    value={fallbackArabicInput}
+                    onChange={(e) => setFallbackArabicInput(e.target.value)}
+                    placeholder="Ketik rangkaian bacaan Arab (manual tanpa suara)..."
                     className="flex-1 px-3 py-2 rounded-lg bg-surface border border-border text-sm text-text focus:outline-none focus:border-primary"
                   />
                   <button
                     type="submit"
                     className="px-4 py-2 rounded-lg text-xs font-semibold bg-primary hover:bg-primary-light text-white cursor-pointer shrink-0"
                   >
-                    Periksa
+                    Uji Teks
                   </button>
                 </form>
               </div>
             )}
 
-            <p className="text-[11px] text-center text-muted/80 max-w-md mx-auto">
-              Catatan: Pengenalan suara browser saat ini mencocokkan urutan huruf Arab,
-              dan belum menilai makhraj atau hukum tajwid secara penuh.
+            <p className="text-[11px] text-center text-muted/85 max-w-lg mx-auto">
+              Engine aktif: {activeEngineName}. Pengenalan suara browser mencocokkan rangkaian kata Arab dan belum dapat menilai makhraj serta tajwid secara penuh.
             </p>
           </div>
         )}
 
-        {/* Terjemahan (opsional) */}
-        {showTranslation && (
+        {/* Terjemahan hanya ditampilkan setelah ayat selesai dibaca agar hafalan tidak bocor */}
+        {showTranslation && isCompleted && (
           <div className="mt-8 pt-4 border-t border-border/70">
             <p className="text-xs uppercase tracking-wider font-semibold text-muted mb-1">
               Terjemahan

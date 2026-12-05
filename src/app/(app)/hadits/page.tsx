@@ -5,7 +5,11 @@ import { useSearchParams } from "next/navigation";
 import PageHeader from "@/components/page-header";
 import EmptyState from "@/components/empty-state";
 import ThemeToggle from "@/components/theme-toggle";
-import HadithAudio, { HadithAudioProvider } from "@/components/hadits-audio";
+import HadithAudio, {
+  HadithAudioBar,
+  HadithAudioProvider,
+  useHadithAudio,
+} from "@/components/hadits-audio";
 import { useBookmarks } from "@/lib/bookmark-context";
 import { recordHaditsRead } from "@/lib/learning-progress";
 import { getHadithAudioUrl, isArbainBookSlug } from "@/lib/hadits-audio";
@@ -51,6 +55,9 @@ function HaditsCard({
   onOpenDetail: (hadits: HaditsItem) => void;
 }) {
   const { isBookmarked, toggle } = useBookmarks();
+  const { activeHadithNumber, isPlaying } = useHadithAudio();
+  const isAudioActive =
+    isArbainBookSlug(hadits.bookSlug) && activeHadithNumber === hadits.number;
   const saved =
     isBookmarked(hadits.id) ||
     isBookmarked(`hadits-${hadits.number}`) ||
@@ -73,7 +80,9 @@ function HaditsCard({
   return (
     <article
       onClick={() => onOpenDetail(hadits)}
-      className="card flex flex-col cursor-pointer transition-all hover:border-primary/40 hover:shadow-md group relative"
+      className={`card flex flex-col cursor-pointer transition-all hover:border-primary/40 hover:shadow-md group relative ${
+        isAudioActive ? "border-primary/60 bg-primary/[0.025]" : ""
+      }`}
       role="button"
       tabIndex={0}
       onKeyDown={(e) => {
@@ -90,6 +99,14 @@ function HaditsCard({
           <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-primary/10 text-primary border border-primary/20">
             Hadits #{hadits.number}
           </span>
+          {isAudioActive && (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-primary text-white">
+              {isPlaying && (
+                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+              )}
+              <span>{isPlaying ? "Sedang Diputar" : "Dijeda"}</span>
+            </span>
+          )}
           <span className="badge badge-primary !py-1 !px-2.5 !text-[11px]">
             {hadits.category}
           </span>
@@ -770,6 +787,8 @@ function HaditsPageContent() {
         /* Loading Skeleton */
         <div>
           <div className="h-4 w-48 bg-border/40 rounded animate-pulse mb-4" />
+          <HadithAudioBar />
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {Array.from({ length: 6 }).map((_, i) => (
               <HaditsCardSkeleton key={i} />
@@ -808,6 +827,8 @@ function HaditsPageContent() {
               Total {pagination ? pagination.totalItems : items.length} hadits
             </div>
           </div>
+
+          <HadithAudioBar />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {items.map((hadits) => (

@@ -137,7 +137,7 @@ export default function MurajaahSetup({
               Pilih Surat untuk Murajaah
             </h2>
             <p className="text-xs sm:text-sm text-muted mt-0.5">
-              Pilih surat atau juz untuk latihan membaca ayat secara bertahap per huruf.
+              Pilih surat atau juz untuk murajaah. Ayat disembunyikan di awal dan muncul bertahap mengikuti suara bacaanmu.
             </p>
           </div>
 

@@ -137,7 +137,7 @@ export default function MurajaahSession({
         voiceTranscriptDraft: outcome.transcript,
         reviewNote:
           outcome.mistakesCount === 0
-            ? "Seluruh huruf terbaca berurutan tanpa kesalahan."
+            ? "Seluruh bagian ayat terbaca berurutan tanpa kesalahan."
             : `Selesai dengan ${outcome.mistakesCount} koreksi ulang.`,
         updatedAt: new Date().toISOString(),
       },
@@ -157,7 +157,7 @@ export default function MurajaahSession({
           }),
           status: "perlu_diperiksa",
           voiceTranscriptDraft: outcome.transcript,
-          reviewNote: `Berhenti pada huruf ${outcome.completedUnits}/${outcome.totalUnits}.`,
+          reviewNote: `Berhenti pada bagian ${outcome.completedUnits}/${outcome.totalUnits}.`,
           updatedAt: new Date().toISOString(),
         },
       }));
@@ -379,7 +379,7 @@ export default function MurajaahSession({
         </div>
       )}
 
-      {/* Murajaah Reader Interaktif Per Huruf (Ayat tidak langsung terlihat penuh) */}
+      {/* Murajaah Reader Interaktif Real-Time (Ayat disembunyikan di awal, muncul bertahap mengikuti suara) */}
       {activeVerse && (
         <MurajaahReader
           key={activeVerse.key}

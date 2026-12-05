@@ -1,12 +1,16 @@
 /**
- * Abstraksi Pengenalan Suara Bahasa Arab (Speech Recognition) untuk Murajaah SIRAJ.
+ * Arsitektur Pluggable Pengenalan Suara Bahasa Arab (Real-time Speech Engine)
+ * untuk Murajaah SIRAJ.
  *
- * Arsitektur modular agar engine dapat diganti di masa depan:
- * 1. Utamanya menggunakan Web Speech API browser (`ar-SA`, streaming interim + final).
- * 2. Jika Web Speech API tidak tersedia, mengecek kesiapan perekaman MediaRecorder
- *    + endpoint `/api/murajaah/transcribe` (jika server Whisper dikonfigurasi).
- * 3. Menggunakan `isCapacitorAndroid()` dari `@/lib/platform` (bukan user-agent sniffing)
- *    untuk menyesuaikan pesan dan penanganan izin pada Android Capacitor.
+ * Struktur ini memisahkan antarmuka `ArabicSpeechEngineProvider` dari UI Murajaah
+ * sehingga engine ASR khusus Al-Qur'an (misalnya Whisper Al-Qur'an streaming / WebSocket)
+ * dapat didaftarkan lewat `registerCustomSpeechProvider()` tanpa mengubah komponen UI.
+ *
+ * Engine bawaan yang benar-benar tersedia saat ini:
+ * 1. `WebSpeechArabicProvider`: Web Speech API browser (`ar-SA`, continuous + interim).
+ * 2. `WhisperServerBatchProvider`: Perekaman `MediaRecorder` -> `/api/murajaah/transcribe`
+ *    (aktif jika server mengonfigurasi `GROQ_API_KEY` atau `OPENAI_API_KEY`).
+ *    Jika server mengembalikan `fallback: true`, provider melaporkan `unsupported` secara jujur.
  */
 
 import { isCapacitorAndroid } from "./platform";
@@ -22,27 +26,60 @@ export type SpeechEngineStatus =
   | "mic_unavailable"
   | "error";
 
-export type SpeechProviderKind = "web-speech" | "whisper-api" | "none";
+export type SpeechProviderKind =
+  | "web-speech"
+  | "whisper-api"
+  | "custom"
+  | "none";
 
 export interface SpeechTranscriptEvent {
-  /** Index slot hasil speech recognition (mencegah pemrosesan ulang interim yang sama) */
+  /** Index slot hasil speech recognition agar interim update tidak memproses ulang kata yang sama */
   slotIndex: number;
-  /** Teks transkripsi utama untuk slot ini */
+  /** Teks transkripsi utama pada slot ini */
   transcript: string;
-  /** Alternatif transkripsi lain jika disediakan engine */
+  /** Daftar alternatif transkripsi jika tersedia dari engine */
   alternatives: string[];
   /** Apakah hasil slot ini sudah final */
   isFinal: boolean;
   provider: SpeechProviderKind;
+  engineLabel: string;
 }
 
 export interface SpeechCapabilities {
   webSpeechSupported: boolean;
   mediaRecorderSupported: boolean;
   isAndroidCapacitor: boolean;
+  activeEngineName: string;
 }
 
-// Deklarasi tipe minimal Web Speech API agar aman di TypeScript strict mode
+export interface SpeechRecognizerControllerCallbacks {
+  onStatusChange: (status: SpeechEngineStatus, message?: string) => void;
+  onTranscript: (event: SpeechTranscriptEvent) => void;
+  onSilence?: () => void;
+}
+
+export interface ArabicSpeechRecognizer {
+  start: () => Promise<void>;
+  stop: () => void;
+  dispose: () => void;
+  getProvider: () => SpeechProviderKind;
+  getEngineLabel: () => string;
+}
+
+/**
+ * Kontrak adapter untuk engine pengenalan bacaan Arab yang pluggable.
+ */
+export interface ArabicSpeechEngineProvider {
+  id: SpeechProviderKind;
+  name: string;
+  supportsRealtimeStreaming: boolean;
+  isAvailable: () => boolean;
+  createSession: (
+    callbacks: SpeechRecognizerControllerCallbacks
+  ) => ArabicSpeechRecognizer;
+}
+
+// Deklarasi tipe minimal Web Speech API untuk TypeScript strict mode
 interface BrowserSpeechAlternative {
   transcript: string;
   confidence: number;
@@ -85,6 +122,17 @@ interface BrowserSpeechRecognition extends EventTarget {
 
 type BrowserSpeechConstructor = new () => BrowserSpeechRecognition;
 
+let customProvider: ArabicSpeechEngineProvider | null = null;
+
+/**
+ * Mendaftarkan engine pengenalan bacaan Al-Qur'an kustom (mis. server WebSocket Whisper/Conformer).
+ */
+export function registerCustomSpeechProvider(
+  provider: ArabicSpeechEngineProvider | null
+): void {
+  customProvider = provider;
+}
+
 function getWebSpeechConstructor(): BrowserSpeechConstructor | null {
   if (typeof window === "undefined") return null;
   const win = window as unknown as {
@@ -100,38 +148,44 @@ export function detectSpeechCapabilities(): SpeechCapabilities {
       webSpeechSupported: false,
       mediaRecorderSupported: false,
       isAndroidCapacitor: false,
+      activeEngineName: "Belum diperiksa (SSR)",
     };
   }
 
+  const webSpeechSupported = Boolean(getWebSpeechConstructor());
+  const mediaRecorderSupported =
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof MediaRecorder !== "undefined";
+
+  let activeEngineName = "Tidak tersedia di browser ini";
+  if (customProvider?.isAvailable()) {
+    activeEngineName = customProvider.name;
+  } else if (webSpeechSupported) {
+    activeEngineName = "Web Speech API (ar-SA)";
+  } else if (mediaRecorderSupported) {
+    activeEngineName = "Whisper API (/api/murajaah/transcribe)";
+  }
+
   return {
-    webSpeechSupported: Boolean(getWebSpeechConstructor()),
-    mediaRecorderSupported:
-      typeof navigator !== "undefined" &&
-      Boolean(navigator.mediaDevices?.getUserMedia) &&
-      typeof MediaRecorder !== "undefined",
+    webSpeechSupported,
+    mediaRecorderSupported,
     isAndroidCapacitor: isCapacitorAndroid(),
+    activeEngineName,
   };
 }
 
-export interface SpeechRecognizerControllerCallbacks {
-  onStatusChange: (status: SpeechEngineStatus, message?: string) => void;
-  onTranscript: (event: SpeechTranscriptEvent) => void;
-  onSilence?: () => void;
-}
-
-export interface ArabicSpeechRecognizer {
-  start: () => Promise<void>;
-  stop: () => void;
-  dispose: () => void;
-  getProvider: () => SpeechProviderKind;
-}
-
 /**
- * Factory controller Speech Recognition yang aman untuk Web, Mobile Browser, dan Android Capacitor.
+ * Factory controller Speech Recognition yang memilih engine terbaik yang tersedia
+ * pada Web Desktop, Mobile Browser, maupun Android Capacitor.
  */
 export function createArabicSpeechRecognizer(
   callbacks: SpeechRecognizerControllerCallbacks
 ): ArabicSpeechRecognizer {
+  if (customProvider && customProvider.isAvailable()) {
+    return customProvider.createSession(callbacks);
+  }
+
   const caps = detectSpeechCapabilities();
   const SpeechCtor = getWebSpeechConstructor();
 
@@ -143,6 +197,12 @@ export function createArabicSpeechRecognizer(
   let silenceTimer: ReturnType<typeof setTimeout> | null = null;
   let restartTimer: ReturnType<typeof setTimeout> | null = null;
   let chunkSlotCounter = 0;
+
+  const engineLabel = caps.webSpeechSupported
+    ? "Web Speech API (ar-SA)"
+    : caps.mediaRecorderSupported
+    ? "Whisper API (/api/murajaah/transcribe)"
+    : "Tidak tersedia";
 
   const clearTimers = () => {
     if (silenceTimer) {
@@ -162,7 +222,7 @@ export function createArabicSpeechRecognizer(
       if (active && !disposed) {
         callbacks.onSilence?.();
       }
-    }, 6000);
+    }, 6500);
   };
 
   const stopMediaResources = () => {
@@ -208,6 +268,7 @@ export function createArabicSpeechRecognizer(
 
   const startWebSpeech = async (): Promise<void> => {
     if (!SpeechCtor) {
+      active = false;
       callbacks.onStatusChange(
         "unsupported",
         "Pengenalan suara Arab langsung (Web Speech API) tidak tersedia di browser ini."
@@ -215,7 +276,6 @@ export function createArabicSpeechRecognizer(
       return;
     }
 
-    // Uji ketersediaan & izin mikrofon terlebih dahulu agar error permission jelas
     if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
       try {
         const probeStream = await navigator.mediaDevices.getUserMedia({
@@ -224,16 +284,16 @@ export function createArabicSpeechRecognizer(
         probeStream.getTracks().forEach((track) => track.stop());
       } catch (err) {
         const domErr = err as { name?: string };
+        active = false;
         if (
           domErr?.name === "NotAllowedError" ||
           domErr?.name === "PermissionDeniedError"
         ) {
-          active = false;
           callbacks.onStatusChange(
             "permission_denied",
             caps.isAndroidCapacitor
-              ? "Izin mikrofon ditolak. Aktifkan izin mikrofon untuk aplikasi SIRAJ di Pengaturan Android."
-              : "Izin mikrofon ditolak. Izinkan akses mikrofon pada browser untuk memulai Murajaah suara."
+              ? "Izin mikrofon ditolak. Aktifkan izin mikrofon untuk SIRAJ di Pengaturan Android."
+              : "Izin mikrofon ditolak oleh browser. Izinkan mikrofon untuk membaca ayat."
           );
           return;
         }
@@ -242,10 +302,9 @@ export function createArabicSpeechRecognizer(
           domErr?.name === "DevicesNotFoundError" ||
           domErr?.name === "NotReadableError"
         ) {
-          active = false;
           callbacks.onStatusChange(
             "mic_unavailable",
-            "Mikrofon tidak ditemukan atau sedang dipakai aplikasi lain."
+            "Mikrofon tidak ditemukan atau sedang digunakan aplikasi lain."
           );
           return;
         }
@@ -265,7 +324,10 @@ export function createArabicSpeechRecognizer(
 
       rec.onstart = () => {
         if (!active || disposed) return;
-        callbacks.onStatusChange("listening", "Mendengarkan bacaan Arab (ar-SA)...");
+        callbacks.onStatusChange(
+          "listening",
+          "Mendengarkan bacaan secara real-time (Web Speech API ar-SA)..."
+        );
         resetSilenceWatchdog();
       };
 
@@ -289,6 +351,7 @@ export function createArabicSpeechRecognizer(
             alternatives,
             isFinal: result.isFinal,
             provider: "web-speech",
+            engineLabel,
           });
         }
       };
@@ -304,7 +367,7 @@ export function createArabicSpeechRecognizer(
             callbacks.onStatusChange(
               "permission_denied",
               caps.isAndroidCapacitor
-                ? "Izin mikrofon atau layanan suara ditolak pada Android."
+                ? "Izin mikrofon atau layanan pengenalan suara ditolak di Android."
                 : "Izin mikrofon ditolak oleh browser."
             );
             break;
@@ -313,7 +376,7 @@ export function createArabicSpeechRecognizer(
             clearTimers();
             callbacks.onStatusChange(
               "mic_unavailable",
-              "Perangkat mikrofon tidak terdeteksi atau tidak dapat diakses."
+              "Perangkat mikrofon tidak terdeteksi."
             );
             break;
           case "no-speech":
@@ -324,25 +387,24 @@ export function createArabicSpeechRecognizer(
             clearTimers();
             callbacks.onStatusChange(
               "error",
-              "Koneksi ke layanan pengenalan suara terputus. Periksa internet lalu coba lagi."
+              "Koneksi layanan pengenalan suara terputus. Periksa internet lalu coba lagi."
             );
             break;
           case "aborted":
             break;
           default:
-            callbacks.onStatusChange(
-              "error",
-              `Gangguan pengenalan suara (${event.error}). Silakan coba ulang.`
-            );
             active = false;
             clearTimers();
+            callbacks.onStatusChange(
+              "error",
+              `Gangguan pengenalan suara (${event.error}).`
+            );
             break;
         }
       };
 
       rec.onend = () => {
         if (!active || disposed) return;
-        // Web Speech API sering berhenti otomatis setelah jeda; mulai ulang selama user belum menekan berhenti
         restartTimer = setTimeout(() => {
           if (active && !disposed) {
             launchInstance();
@@ -357,7 +419,7 @@ export function createArabicSpeechRecognizer(
         active = false;
         callbacks.onStatusChange(
           "error",
-          "Gagal memulai mikrofon pengenalan suara. Silakan coba kembali."
+          "Gagal mengaktifkan mikrofon pengenalan suara."
         );
       }
     };
@@ -365,19 +427,14 @@ export function createArabicSpeechRecognizer(
     launchInstance();
   };
 
-  /**
-   * Fallback berbasis MediaRecorder + `/api/murajaah/transcribe` ketika Web Speech API tidak tersedia.
-   * Jika server mengembalikan `fallback: true` (API key Whisper belum dikonfigurasi),
-   * menghentikan perekaman dengan jujur dan melaporkan status `unsupported`.
-   */
-  const startRecorderFallback = async (): Promise<void> => {
+  const startWhisperFallback = async (): Promise<void> => {
     if (!caps.mediaRecorderSupported) {
       active = false;
       callbacks.onStatusChange(
         "unsupported",
         caps.isAndroidCapacitor
-          ? "Web Speech API belum tersedia di WebView ini. Gunakan input teks Arab manual di bawah untuk berlatih per huruf."
-          : "Browser ini belum mendukung Web Speech API bahasa Arab. Gunakan Chrome/Edge atau mode tes teks Arab di bawah."
+          ? "Web Speech API tidak tersedia pada WebView ini dan perekam audio tidak didukung. Buka melalui Chrome/Android Speech atau konfigurasi Whisper API."
+          : "Browser ini belum mendukung Web Speech API (ar-SA). Gunakan Chrome atau Edge untuk pengenalan suara real-time."
       );
       return;
     }
@@ -390,7 +447,7 @@ export function createArabicSpeechRecognizer(
       if (domErr?.name === "NotAllowedError") {
         callbacks.onStatusChange(
           "permission_denied",
-          "Izin mikrofon ditolak. Aktifkan izin mikrofon untuk melanjutkan."
+          "Izin mikrofon ditolak. Aktifkan izin mikrofon untuk memulai."
         );
       } else {
         callbacks.onStatusChange(
@@ -411,7 +468,7 @@ export function createArabicSpeechRecognizer(
       mediaRecorder = recorder;
       callbacks.onStatusChange(
         "listening",
-        "Merekam bacaan untuk dikirim ke transkripsi server..."
+        "Merekam suara ke layanan transkripsi Whisper server..."
       );
       resetSilenceWatchdog();
 
@@ -424,18 +481,17 @@ export function createArabicSpeechRecognizer(
             method: "POST",
             body: form,
           });
-          if (!res.ok) throw new Error("Transcribe request failed");
+          if (!res.ok) throw new Error("Transcribe API error");
           const data = (await res.json()) as {
             fallback?: boolean;
             text?: string;
-            message?: string;
           };
 
           if (data.fallback) {
             stop();
             callbacks.onStatusChange(
               "unsupported",
-              "Browser ini belum mendukung Web Speech API Arab dan kunci transkripsi server belum aktif. Gunakan input latihan Arab manual atau buka lewat Chrome."
+              "Browser ini tidak mendukung Web Speech API Arab dan API key Whisper server (GROQ_API_KEY / OPENAI_API_KEY) belum dikonfigurasi. Gunakan browser Chrome/Edge atau aktifkan kunci server."
             );
             return;
           }
@@ -448,38 +504,37 @@ export function createArabicSpeechRecognizer(
               alternatives: [data.text.trim()],
               isFinal: true,
               provider: "whisper-api",
+              engineLabel,
             });
           }
         } catch {
           stop();
           callbacks.onStatusChange(
             "unsupported",
-            "Pengenalan suara langsung tidak tersedia di perangkat ini. Gunakan input latihan Arab manual atau buka lewat browser Chrome."
+            "Layanan transkripsi suara tidak dapat dijangkau dari perangkat ini."
           );
         }
       };
 
-      recorder.start(2800);
+      recorder.start(2500);
     } catch {
       stop();
       callbacks.onStatusChange(
         "unsupported",
-        "Perekam audio tidak dapat dijalankan di browser ini."
+        "Perekam audio tidak dapat dijalankan pada browser ini."
       );
     }
   };
 
   const start = async () => {
-    if (disposed) return;
-    if (active) return;
-
+    if (disposed || active) return;
     active = true;
     callbacks.onStatusChange("starting", "Menyiapkan mikrofon...");
 
     if (caps.webSpeechSupported) {
       await startWebSpeech();
     } else {
-      await startRecorderFallback();
+      await startWhisperFallback();
     }
   };
 
@@ -493,5 +548,6 @@ export function createArabicSpeechRecognizer(
         : caps.mediaRecorderSupported
         ? "whisper-api"
         : "none",
+    getEngineLabel: () => engineLabel,
   };
 }

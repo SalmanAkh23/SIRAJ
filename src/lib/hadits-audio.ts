@@ -43,6 +43,61 @@ export function getHadithAudioUrl(
   return `/audio/hadits/hadits_${padded}.mp3`;
 }
 
+/**
+ * Mengembalikan jumlah audio hadits Arba'in yang tersedia (40 dari 42).
+ */
+export function getAvailableHadithAudioCount(
+  bookSlug: string = "arbain-nawawi"
+): number {
+  if (!isArbainBookSlug(bookSlug)) return 0;
+  return ARBAIN_TOTAL_HADITS - UNAVAILABLE_HADITH_AUDIO_NUMBERS.size;
+}
+
+/**
+ * Mengembalikan daftar nomor hadits yang belum memiliki file audio (4 dan 10).
+ */
+export function getUnavailableHadithAudioNumbers(
+  bookSlug: string = "arbain-nawawi"
+): number[] {
+  if (!isArbainBookSlug(bookSlug)) return [];
+  return Array.from(UNAVAILABLE_HADITH_AUDIO_NUMBERS).sort((a, b) => a - b);
+}
+
+export interface NextPlayableHadithAudio {
+  hadithNumber: number;
+  audioUrl: string;
+  skippedNumbers: number[];
+}
+
+/**
+ * Mencari audio hadits berikutnya setelah `afterHadithNumber` yang tersedia,
+ * melewati dengan aman hadits tanpa audio (seperti nomor 4 dan 10),
+ * atau mengembalikan `null` jika sudah mencapai hadits terakhir.
+ */
+export function getNextPlayableHadithAudio(
+  afterHadithNumber: number,
+  bookSlug: string = "arbain-nawawi"
+): NextPlayableHadithAudio | null {
+  if (!isArbainBookSlug(bookSlug)) return null;
+
+  const startFrom = Math.max(1, Math.floor(afterHadithNumber) + 1);
+  const skippedNumbers: number[] = [];
+
+  for (let num = startFrom; num <= ARBAIN_TOTAL_HADITS; num += 1) {
+    const url = getHadithAudioUrl(num, bookSlug);
+    if (url) {
+      return {
+        hadithNumber: num,
+        audioUrl: url,
+        skippedNumbers,
+      };
+    }
+    skippedNumbers.push(num);
+  }
+
+  return null;
+}
+
 /** Format detik ke MM:SS (aman untuk nilai NaN / negatif / Infinity). */
 export function formatAudioTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "00:00";

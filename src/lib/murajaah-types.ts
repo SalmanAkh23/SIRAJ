@@ -1,21 +1,17 @@
 /**
- * Status bacaan untuk setiap unit huruf Arab dalam Murajaah interaktif.
+ * Status bacaan setiap segmen/kata ayat pada Murajaah real-time ala Tarteel.
  */
-export type LetterRecitationStatus =
-  | "waiting"
-  | "listening"
-  | "correct"
-  | "incorrect"
-  | "completed";
+export type RecitationTokenStatus = "hidden" | "correct" | "incorrect";
 
 /**
- * Status sesi interaktif pada satu ayat.
+ * Status fase bacaan aktif pada satu ayat.
  */
 export type VerseSessionPhase =
-  | "waiting"
+  | "ready"
   | "listening"
   | "incorrect"
-  | "completed";
+  | "completed"
+  | "unsupported";
 
 export type MurajaahMode = "hafalan" | "bantuan" | "sambung";
 

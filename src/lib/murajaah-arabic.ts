@@ -1,421 +1,338 @@
 /**
- * Utilitas Tokenisasi Unicode Arab, Normalisasi Bacaan, dan Pencocok Berurutan
- * untuk fitur Murajaah Interaktif Per Huruf SIRAJ.
+ * Utilitas Tokenisasi Ayat Utsmani, Normalisasi Bacaan Arab, dan Pencocok
+ * Bacaan Berkesinambungan (gaya Tarteel) untuk fitur Murajaah SIRAJ.
  *
- * Alur pemrosesan:
- * Raw Speech -> ArabicNormalizer -> Recognition Result -> Target Unit -> Comparison -> Correct / Incorrect
+ * Prinsip utama:
+ * - Mempertahankan teks mushaf Utsmani asli (harakat, tasydid, sukun, mad, tanda waqaf)
+ *   pada token yang ditampilkan kepada pengguna.
+ * - Tanda waqaf/jeda berdiri sendiri digabung secara visual ke kata sebelumnya
+ *   sehingga tidak pernah menjadi target terpisah yang memblokir bacaan.
+ * - Mencocokkan aliran bacaan normal secara berurutan dari posisi ayat yang aktif,
+ *   tanpa meminta pengguna mengeja per huruf atau membaca kata secara terpisah.
  */
 
 import {
+  computeWordSimilarity,
   normalizeArabicForComparison,
   stripTashkeel,
 } from "./murajaah-engine";
 
-export interface ArabicLetterUnit {
-  /** Index berurutan unit huruf dalam satu ayat (0..N-1) */
+export interface AyahWordToken {
+  /** Index kata/segmen dalam ayat (0..N-1) */
   index: number;
-  /** Index kata tempat huruf berada (untuk spasi antar kata di UI RTL) */
-  wordIndex: number;
-  /** Teks tampilan asli beserta harakat/tanwin/tasydid/sukun yang melekat */
+  /** Teks Utsmani asli beserta harakat, tasydid, sukun, madd, dan tanda waqaf */
   display: string;
-  /** Huruf dasar Arab tanpa harakat */
-  baseChar: string;
-  /** Huruf dasar ternormalisasi untuk perbandingan suara */
-  normalizedChar: string;
-  /** Menandakan huruf memiliki madd/dagger alif (\u0670) seperti مَـٰ */
-  hasDaggerAlif: boolean;
-  /** Menandakan Alif Washal (\u0671) yang luluh saat disambung */
-  isHamzatulWasl: boolean;
-  /** Menandakan huruf Utsmani bertanda bulat kecil (\u06DF) yang tidak dilafadzkan */
-  isOptionalSilent: boolean;
+  /** Teks dasar Arab ternormalisasi untuk pencocokan suara */
+  normalized: string;
+  /** Apakah mengandung dagger alif (\u0670) atau mad (\u0653) */
+  hasMadOrDaggerAlif: boolean;
+  /** Apakah mengandung tasydid (\u0651) */
+  hasTasydid: boolean;
+  /** Apakah mengandung sukun (\u0652) */
+  hasSukun: boolean;
+  /** Apakah mengandung tanda waqaf Utsmani */
+  hasWaqf: boolean;
 }
 
-export interface ArabicWordGroup {
-  wordIndex: number;
-  units: ArabicLetterUnit[];
-}
-
-export type SequentialMatchOutcome =
+export type ContinuousMatchOutcome =
   | "empty"
+  | "reanchored_partial"
   | "advanced"
   | "completed"
   | "incorrect"
   | "partial_then_incorrect"
   | "already_completed";
 
-export interface SequentialMatchResult {
-  outcome: SequentialMatchOutcome;
+export interface ContinuousMatchResult {
+  outcome: ContinuousMatchOutcome;
+  /** Index kata target yang baru terverifikasi pada langkah ini */
   matchedIndices: number[];
+  /** Jumlah kata lanjutan berikutnya yang harus dicapai setelah langkah ini */
+  nextMatchedCount: number;
+  /** Index kata tempat terjadinya kesalahan (jika ada) */
   incorrectIndex: number | null;
-  nextIndex: number;
-  normalizedSpoken: string;
+  /** Jumlah kata hasil speech recognition yang telah dikonsumsi dari input */
+  consumedSpokenWords: number;
+  /** Kata target Utsmani pada posisi kesalahan */
   expectedDisplay?: string;
-  receivedChar?: string;
+  /** Teks bacaan yang terdengar pada titik kesalahan */
+  receivedText?: string;
+  /** Teks Arab ternormalisasi dari input */
+  normalizedSpoken: string;
 }
 
-const COMBINING_MARKS_REGEX =
-  /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06ED\u08D3-\u08FF\uFE70-\uFE7F]/;
+const WAQF_ONLY_REGEX =
+  /^[\u06D6-\u06ED\u06DD\u06DE\uFD3E\uFD3F\u0660-\u0669\u06F0-\u06F9\u060C\u061B\u061F]+$/;
 
-const NON_SPOKEN_QURAN_SIGNS_REGEX =
-  /^[\u06D6-\u06ED\u06DD\u06DE\uFD3E\uFD3F\u0660-\u0669\u06F0-\u06F9\u060C\u061B\u061F\s]+$/;
-
-const ARABIC_BASE_LETTER_REGEX = /[\u0621-\u064A\u066E-\u066F\u0671-\u06D3]/;
-
-const TATWEEL = "\u0640";
-const DAGGER_ALIF = "\u0670";
-const ROUNDED_ZERO_SILENT = "\u06DF";
+const WAQF_TEST_REGEX = /[\u06D6-\u06ED]/;
+const DAGGER_OR_MAD_REGEX = /[\u0670\u0653]/;
+const TASYDID_CHAR = "\u0651";
+const SUKUN_CHAR = "\u0652";
 
 /**
- * Pemetaan pelafalan nama huruf tunggal oleh Speech Recognition bahasa Arab (ar-SA)
- * ketika pengguna membaca satu huruf secara terpisah.
+ * ArabicNormalizer: menormalkan teks Arab (hasil speech recognition / target)
+ * dengan menyamakan variasi Unicode, harakat, tanwin, tasydid, Alif/Hamzah,
+ * Ta Marbuthah, dan Alif Maqsurah, tanpa menghapus struktur kata.
  */
-const SINGLE_LETTER_NAME_MAP: Record<string, string> = {
-  الف: "ا",
-  الالف: "ا",
-  همزه: "ا",
-  با: "ب",
-  باء: "ب",
-  تا: "ت",
-  تاء: "ت",
-  ثا: "ث",
-  ثاء: "ث",
-  جيم: "ج",
-  حا: "ح",
-  حاء: "ح",
-  خا: "خ",
-  خاء: "خ",
-  دال: "د",
-  ذال: "ذ",
-  را: "ر",
-  راء: "ر",
-  زاي: "ز",
-  زين: "ز",
-  سين: "س",
-  شين: "ش",
-  صاد: "ص",
-  ضاد: "ض",
-  طا: "ط",
-  طاء: "ط",
-  ظا: "ظ",
-  ظاء: "ظ",
-  عين: "ع",
-  غين: "غ",
-  فا: "ف",
-  فاء: "ف",
-  قاف: "ق",
-  كاف: "ك",
-  لام: "ل",
-  ميم: "م",
-  نون: "ن",
-  ها: "ه",
-  هاء: "ه",
-  واو: "و",
-  يا: "ي",
-  ياء: "ي",
-};
-
-/**
- * Segmentasi grapheme Unicode-aware yang menjaga huruf Arab dan combining marks menyatu.
- */
-function segmentGraphemes(word: string): string[] {
-  const normalized = word.normalize("NFC");
-
-  if (typeof Intl !== "undefined" && typeof Intl.Segmenter === "function") {
-    const segmenter = new Intl.Segmenter("ar", { granularity: "grapheme" });
-    return Array.from(segmenter.segment(normalized), (s) => s.segment);
-  }
-
-  // Fallback manual untuk lingkungan tanpa Intl.Segmenter
-  const clusters: string[] = [];
-  for (const ch of normalized) {
-    if (COMBINING_MARKS_REGEX.test(ch) && clusters.length > 0) {
-      clusters[clusters.length - 1] += ch;
-    } else {
-      clusters.push(ch);
-    }
-  }
-  return clusters;
-}
-
-/**
- * Menormalkan satu huruf dasar Arab untuk perbandingan bacaan.
- */
-export function normalizeArabicChar(rawChar: string): string {
-  const stripped = stripTashkeel(rawChar.normalize("NFC")).replace(
-    new RegExp(TATWEEL, "g"),
-    ""
-  );
-  return stripped
-    .replace(/[إأآٱ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .replace(/ى/g, "ي")
-    .replace(/ؤ/g, "و")
-    .replace(/ئ/g, "ي")
-    .replace(/ء/g, "")
-    .trim();
-}
-
-/**
- * Memecah teks ayat Al-Qur'an menjadi daftar unit huruf Arab Unicode-safe.
- * Harakat, tanwin, tasydid, sukun, dan dagger alif tetap melekat pada huruf induknya.
- * Contoh: "بِسْمِ" -> ["بِ", "سْ", "مِ"].
- */
-export function tokenizeArabicUnits(arabicText: string): ArabicLetterUnit[] {
-  if (!arabicText || !arabicText.trim()) return [];
-
-  const rawWords = arabicText.trim().split(/\s+/).filter(Boolean);
-  const units: ArabicLetterUnit[] = [];
-  let unitIndex = 0;
-
-  rawWords.forEach((rawWord, wordIndex) => {
-    const graphemes = segmentGraphemes(rawWord);
-
-    // Gabungkan tatweel + dagger alif/harakat (misal "مَـٰ" dalam Utsmani) ke unit huruf sebelumnya
-    const mergedClusters: string[] = [];
-    for (const grapheme of graphemes) {
-      if (NON_SPOKEN_QURAN_SIGNS_REGEX.test(grapheme)) {
-        continue;
-      }
-
-      const strippedOfMarks = stripTashkeel(grapheme).replace(
-        new RegExp(TATWEEL, "g"),
-        ""
-      );
-
-      // Jika cluster hanya berisi tatweel atau combining mark yatim, tempelkan ke huruf sebelumnya
-      if (!strippedOfMarks && mergedClusters.length > 0) {
-        mergedClusters[mergedClusters.length - 1] += grapheme;
-        continue;
-      }
-
-      if (ARABIC_BASE_LETTER_REGEX.test(strippedOfMarks)) {
-        mergedClusters.push(grapheme);
-      } else if (mergedClusters.length > 0 && COMBINING_MARKS_REGEX.test(grapheme)) {
-        mergedClusters[mergedClusters.length - 1] += grapheme;
-      }
-    }
-
-    for (const cluster of mergedClusters) {
-      const baseChar = stripTashkeel(cluster).replace(
-        new RegExp(TATWEEL, "g"),
-        ""
-      );
-      const normalizedChar = normalizeArabicChar(baseChar);
-
-      // Lewati bila tidak punya huruf dasar sama sekali
-      if (!baseChar) continue;
-
-      units.push({
-        index: unitIndex++,
-        wordIndex,
-        display: cluster,
-        baseChar,
-        normalizedChar,
-        hasDaggerAlif: cluster.includes(DAGGER_ALIF),
-        isHamzatulWasl: baseChar === "\u0671",
-        isOptionalSilent: cluster.includes(ROUNDED_ZERO_SILENT),
-      });
-    }
-  });
-
-  return units;
-}
-
-/**
- * Mengelompokkan token huruf berdasarkan kata aslinya agar tata letak RTL alami.
- */
-export function groupUnitsByWord(units: ArabicLetterUnit[]): ArabicWordGroup[] {
-  const groups: ArabicWordGroup[] = [];
-  for (const unit of units) {
-    const last = groups[groups.length - 1];
-    if (!last || last.wordIndex !== unit.wordIndex) {
-      groups.push({ wordIndex: unit.wordIndex, units: [unit] });
-    } else {
-      last.units.push(unit);
-    }
-  }
-  return groups;
-}
-
-/**
- * ArabicNormalizer: menormalkan teks hasil speech recognition Arab
- * sebelum dicocokkan dengan target huruf.
- */
-export function normalizeArabicSpeechText(rawSpeech: string): string {
-  if (!rawSpeech) return "";
-  const unicodeClean = rawSpeech
+export function normalizeArabicSpeechText(rawText: string): string {
+  if (!rawText) return "";
+  const unicodeClean = rawText
     .normalize("NFC")
     .replace(/ؤ/g, "و")
-    .replace(/ئ/g, "ي");
+    .replace(/ئ/g, "ي")
+    .replace(/\u0640/g, ""); // tatweel
   return normalizeArabicForComparison(unicodeClean);
 }
 
 /**
- * Mengekstrak urutan huruf Arab ternormalisasi dari hasil speech recognition.
- * Mendukung pemetaan nama huruf tunggal (mis. "باء" -> "ب") saat kata tunggal cocok dengan target aktif.
+ * Memecah teks ayat Utsmani menjadi segmen kata alami dengan tetap menjaga
+ * harakat, tasydid, sukun, mad, dan tanda waqaf utuh pada tampilan.
  */
-export function extractNormalizedSpokenLetters(
-  rawSpeech: string,
-  expectedNormalizedChar?: string
-): string[] {
-  const normalizedPhrase = normalizeArabicSpeechText(rawSpeech);
-  if (!normalizedPhrase) return [];
+export function tokenizeAyahWords(arabicText: string): AyahWordToken[] {
+  if (!arabicText || !arabicText.trim()) return [];
 
-  const words = normalizedPhrase.split(/\s+/).filter(Boolean);
-  if (
-    words.length === 1 &&
-    expectedNormalizedChar &&
-    SINGLE_LETTER_NAME_MAP[words[0]] === expectedNormalizedChar
-  ) {
-    return [expectedNormalizedChar];
-  }
+  const rawParts = arabicText.trim().split(/\s+/).filter(Boolean);
+  const tokens: AyahWordToken[] = [];
 
-  const joined = words.join("");
-  const letters: string[] = [];
-  for (const ch of joined) {
-    if (ARABIC_BASE_LETTER_REGEX.test(ch)) {
-      const norm = normalizeArabicChar(ch);
-      if (norm) letters.push(norm);
+  for (const part of rawParts) {
+    const normalized = normalizeArabicSpeechText(part);
+
+    // Jika token hanya berupa tanda waqaf/jeda/nomor ayat, gabungkan ke kata sebelumnya
+    if (WAQF_ONLY_REGEX.test(part) || !normalized) {
+      if (tokens.length > 0) {
+        tokens[tokens.length - 1] = {
+          ...tokens[tokens.length - 1],
+          display: `${tokens[tokens.length - 1].display} ${part}`,
+          hasWaqf:
+            tokens[tokens.length - 1].hasWaqf || WAQF_TEST_REGEX.test(part),
+        };
+      }
+      continue;
     }
+
+    tokens.push({
+      index: tokens.length,
+      display: part.normalize("NFC"),
+      normalized,
+      hasMadOrDaggerAlif:
+        DAGGER_OR_MAD_REGEX.test(part) || stripTashkeel(part) !== part && part.includes("\u0670"),
+      hasTasydid: part.includes(TASYDID_CHAR),
+      hasSukun: part.includes(SUKUN_CHAR),
+      hasWaqf: WAQF_TEST_REGEX.test(part),
+    });
   }
-  return letters;
+
+  return tokens;
 }
 
 /**
- * PronunciationMatcher: mencocokkan hasil bacaan secara berurutan per huruf
- * dimulai HANYA dari `activeIndex`.
- *
- * - Tidak pernah melompati huruf aktif jika huruf aktif belum benar.
- * - Jika ada beberapa huruf sekaligus, divalidasi satu per satu secara berurutan
- *   dan langsung berhenti jika menemukan ketidaksesuaian.
+ * Mengekstrak daftar kata Arab ternormalisasi dari hasil speech recognition.
  */
-export function matchSequentialRecitationStep(
-  units: ArabicLetterUnit[],
-  activeIndex: number,
+export function extractSpokenArabicWords(rawSpeech: string): string[] {
+  const normalized = normalizeArabicSpeechText(rawSpeech);
+  if (!normalized) return [];
+  return normalized.split(/\s+/).filter(Boolean);
+}
+
+/**
+ * Memeriksa apakah satu kata hasil speech recognition cocok dengan target kata Utsmani.
+ */
+function isSingleTokenMatch(
+  target: AyahWordToken,
+  spokenWord: string
+): boolean {
+  const t = target.normalized;
+  const s = spokenWord;
+  if (!t || !s) return false;
+  if (t === s) return true;
+
+  const maxLen = Math.max(t.length, s.length);
+
+  // Kata sangat pendek (1-2 huruf seperti في / لا / من / قل / هو) harus sangat ketat
+  if (maxLen <= 2) {
+    return t === s;
+  }
+
+  // Toleransi ejaan Utsmani vs Imla'i untuk kata bermad/dagger alif atau kata panjang (>= 4 huruf)
+  if (target.hasMadOrDaggerAlif || maxLen >= 4) {
+    const tNoAlif = t.replace(/ا/g, "");
+    const sNoAlif = s.replace(/ا/g, "");
+    if (tNoAlif.length >= 2 && tNoAlif === sNoAlif) {
+      return true;
+    }
+  }
+
+  // Kata 3 huruf tanpa dagger alif/mad (misal قُلْ vs قَالَ) harus cocok persis setelah normalisasi
+  if (maxLen === 3) {
+    return t === s;
+  }
+
+  return computeWordSimilarity(t, s) >= 0.8;
+}
+
+/**
+ * Pencocok berkesinambungan untuk alur bacaan ayat ala Tarteel:
+ * - Memajukan posisi hanya untuk bagian yang cocok berurutan dari `matchedCount`.
+ * - Mendukung pengguna yang mengulang dari awal potongan sebelumnya setelah jeda/koreksi.
+ * - Mendukung perbedaan spasi Utsmani vs modern (misal "يَـٰٓأَيُّهَا" <-> "يا أيها").
+ * - Langsung berhenti dan menandai kesalahan ketika bagian aktif tidak sesuai.
+ */
+export function matchContinuousRecitation(
+  words: AyahWordToken[],
+  matchedCount: number,
   rawSpeech: string
-): SequentialMatchResult {
-  if (activeIndex >= units.length) {
+): ContinuousMatchResult {
+  const spokenWords = extractSpokenArabicWords(rawSpeech);
+  const normalizedSpoken = spokenWords.join(" ");
+
+  if (matchedCount >= words.length) {
     return {
       outcome: "already_completed",
       matchedIndices: [],
+      nextMatchedCount: words.length,
       incorrectIndex: null,
-      nextIndex: units.length,
-      normalizedSpoken: "",
+      consumedSpokenWords: spokenWords.length,
+      normalizedSpoken,
     };
   }
 
-  // Lompati bila unit aktif hanya hamzah berdiri tanpa pembawa yang kosong setelah normalisasi
-  let startCursor = activeIndex;
-  const preMatched: number[] = [];
-  while (
-    startCursor < units.length &&
-    units[startCursor].normalizedChar === ""
-  ) {
-    preMatched.push(startCursor);
-    startCursor += 1;
-  }
-
-  if (startCursor >= units.length) {
-    return {
-      outcome: "completed",
-      matchedIndices: preMatched,
-      incorrectIndex: null,
-      nextIndex: units.length,
-      normalizedSpoken: "",
-    };
-  }
-
-  const expectedChar = units[startCursor].normalizedChar;
-  const spokenLetters = extractNormalizedSpokenLetters(rawSpeech, expectedChar);
-
-  if (spokenLetters.length === 0) {
+  if (spokenWords.length === 0) {
     return {
       outcome: "empty",
       matchedIndices: [],
+      nextMatchedCount: matchedCount,
       incorrectIndex: null,
-      nextIndex: activeIndex,
+      consumedSpokenWords: 0,
       normalizedSpoken: "",
     };
   }
 
-  const matchedIndices: number[] = [...preMatched];
-  let cursor = startCursor;
   let spokenIdx = 0;
-  let justBridgedDaggerAlif = false;
 
-  while (spokenIdx < spokenLetters.length && cursor < units.length) {
-    const unit = units[cursor];
+  // Jika pengguna sudah membaca sebagian ayat (`matchedCount > 0`) lalu mengulang frase
+  // dari bagian yang sudah hijau sebelum melanjutkan ke kata `matchedCount`:
+  if (
+    matchedCount > 0 &&
+    !isSingleTokenMatch(words[matchedCount], spokenWords[0])
+  ) {
+    let bestAnchorEnd = -1;
+    let bestAnchorConsumed = 0;
 
-    // Lewati unit hamzah berdiri kosong di tengah urutan
-    if (unit.normalizedChar === "") {
+    for (let start = 0; start < matchedCount; start += 1) {
+      if (!isSingleTokenMatch(words[start], spokenWords[0])) continue;
+      let tIdx = start;
+      let sIdx = 0;
+      while (
+        tIdx < matchedCount &&
+        sIdx < spokenWords.length &&
+        isSingleTokenMatch(words[tIdx], spokenWords[sIdx])
+      ) {
+        tIdx += 1;
+        sIdx += 1;
+      }
+
+      if (tIdx > bestAnchorEnd) {
+        bestAnchorEnd = tIdx;
+        bestAnchorConsumed = sIdx;
+      }
+      if (tIdx === matchedCount) break;
+    }
+
+    // Jika pengulangan frase mencapai titik cursor aktif (`matchedCount`), lanjutkan evaluasi sisanya
+    if (bestAnchorEnd === matchedCount && bestAnchorConsumed > 0) {
+      spokenIdx = bestAnchorConsumed;
+      if (spokenIdx >= spokenWords.length) {
+        return {
+          outcome: "reanchored_partial",
+          matchedIndices: [],
+          nextMatchedCount: matchedCount,
+          incorrectIndex: null,
+          consumedSpokenWords: spokenIdx,
+          normalizedSpoken,
+        };
+      }
+    } else if (
+      bestAnchorEnd > 0 &&
+      bestAnchorConsumed === spokenWords.length
+    ) {
+      // Pengguna masih di tengah mengulang kata-kata yang sudah benar sebelumnya
+      return {
+        outcome: "reanchored_partial",
+        matchedIndices: [],
+        nextMatchedCount: matchedCount,
+        incorrectIndex: null,
+        consumedSpokenWords: spokenIdx + bestAnchorConsumed,
+        normalizedSpoken,
+      };
+    }
+  }
+
+  let cursor = matchedCount;
+  const matchedIndices: number[] = [];
+
+  while (spokenIdx < spokenWords.length && cursor < words.length) {
+    const target = words[cursor];
+    const spoken = spokenWords[spokenIdx];
+
+    // 1. Pencocokan normal 1 kata Utsmani <-> 1 kata suara
+    if (isSingleTokenMatch(target, spoken)) {
       matchedIndices.push(cursor);
       cursor += 1;
-      continue;
-    }
-
-    const spokenChar = spokenLetters[spokenIdx];
-
-    if (spokenChar === unit.normalizedChar) {
-      matchedIndices.push(cursor);
-      cursor += 1;
       spokenIdx += 1;
-      justBridgedDaggerAlif = false;
       continue;
     }
 
-    // Jembatan ortografi Utsmani -> Imla'i untuk dagger alif (mis. مَـٰلِكِ -> مالك)
-    const prevUnit = cursor > 0 ? units[cursor - 1] : undefined;
-    if (
-      prevUnit?.hasDaggerAlif &&
-      spokenChar === "ا" &&
-      !justBridgedDaggerAlif
-    ) {
-      spokenIdx += 1;
-      justBridgedDaggerAlif = true;
-      continue;
+    // 2. Pencocokan 1 kata Utsmani <-> 2 kata suara (misal "يَـٰٓأَيُّهَا" <-> "يا أيها")
+    if (spokenIdx + 1 < spokenWords.length) {
+      const mergedSpoken = `${spoken}${spokenWords[spokenIdx + 1]}`;
+      const pseudoMergedMatch =
+        target.normalized === mergedSpoken ||
+        computeWordSimilarity(target.normalized, mergedSpoken) >= 0.85 ||
+        (target.hasMadOrDaggerAlif &&
+          target.normalized.replace(/ا/g, "") === mergedSpoken.replace(/ا/g, ""));
+      if (pseudoMergedMatch) {
+        matchedIndices.push(cursor);
+        cursor += 1;
+        spokenIdx += 2;
+        continue;
+      }
     }
 
-    // Jembatan Alif Washal (\u0671) atau huruf bertanda bulat kecil (\u06DF) saat bacaan tersambung
-    if (
-      (unit.isHamzatulWasl || unit.isOptionalSilent) &&
-      cursor + 1 < units.length &&
-      spokenChar === units[cursor + 1].normalizedChar &&
-      (cursor > 0 || unit.isOptionalSilent)
-    ) {
-      matchedIndices.push(cursor, cursor + 1);
-      cursor += 2;
-      spokenIdx += 1;
-      justBridgedDaggerAlif = false;
-      continue;
+    // 3. Pencocokan 2 kata Utsmani <-> 1 kata suara (misal "أَن لَّا" <-> "ألا")
+    if (cursor + 1 < words.length) {
+      const mergedTarget = `${target.normalized}${words[cursor + 1].normalized}`;
+      if (
+        mergedTarget === spoken ||
+        computeWordSimilarity(mergedTarget, spoken) >= 0.88
+      ) {
+        matchedIndices.push(cursor, cursor + 1);
+        cursor += 2;
+        spokenIdx += 1;
+        continue;
+      }
     }
 
-    // Ketidaksesuaian ditemukan -> BERHENTI tepat di `cursor`, jangan lanjut!
+    // Ketidaksesuaian ditemukan -> berhenti di `cursor` dan laporkan salah
     return {
       outcome:
-        matchedIndices.length > preMatched.length
-          ? "partial_then_incorrect"
-          : "incorrect",
+        matchedIndices.length > 0 ? "partial_then_incorrect" : "incorrect",
       matchedIndices,
+      nextMatchedCount: cursor,
       incorrectIndex: cursor,
-      nextIndex: cursor,
-      normalizedSpoken: spokenLetters.join(""),
-      expectedDisplay: unit.display,
-      receivedChar: spokenChar,
+      consumedSpokenWords: spokenIdx + 1,
+      expectedDisplay: target.display,
+      receivedText: spoken,
+      normalizedSpoken,
     };
   }
 
-  // Jika sisa huruf terakhir adalah huruf Utsmani sunyi (\u06DF, misal ا۟ di akhir كفروا۟)
-  while (cursor < units.length && units[cursor].isOptionalSilent) {
-    matchedIndices.push(cursor);
-    cursor += 1;
-  }
-
-  const completed = cursor >= units.length;
+  const completed = cursor >= words.length;
   return {
     outcome: completed ? "completed" : "advanced",
     matchedIndices,
+    nextMatchedCount: cursor,
     incorrectIndex: null,
-    nextIndex: cursor,
-    normalizedSpoken: spokenLetters.join(""),
+    consumedSpokenWords: spokenIdx,
+    normalizedSpoken,
   };
 }
