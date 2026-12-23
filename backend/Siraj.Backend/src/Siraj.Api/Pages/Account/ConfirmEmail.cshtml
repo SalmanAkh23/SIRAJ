@@ -1,0 +1,23 @@
+@page
+@model Siraj.Api.Pages.Account.ConfirmEmailModel
+@{
+    ViewData["Title"] = "Konfirmasi Email — SIRAJ";
+}
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"]</title>
+</head>
+<body>
+    <main>
+        <h1>Konfirmasi Email</h1>
+        <p>@Model.StatusMessage</p>
+        @if (Model.Confirmed)
+        {
+            <p><a asp-page="/Account/Login">Masuk ke SIRAJ</a></p>
+        }
+    </main>
+</body>
+</html>

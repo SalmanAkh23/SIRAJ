@@ -1,0 +1,33 @@
+@page
+@model Siraj.Api.Pages.Account.LoginModel
+@{
+    ViewData["Title"] = "Masuk — SIRAJ";
+}
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"]</title>
+</head>
+<body>
+    <main>
+        <h1>Masuk ke SIRAJ</h1>
+        <div asp-validation-summary="ModelOnly"></div>
+        <form method="post" asp-route-returnUrl="@Model.ReturnUrl">
+            <div>
+                <label asp-for="Input.Email">Email</label>
+                <input asp-for="Input.Email" type="email" autocomplete="email" required />
+                <span asp-validation-for="Input.Email"></span>
+            </div>
+            <div>
+                <label asp-for="Input.Password">Password</label>
+                <input asp-for="Input.Password" type="password" autocomplete="current-password" required />
+                <span asp-validation-for="Input.Password"></span>
+            </div>
+            <button type="submit">Masuk</button>
+        </form>
+        <p><a asp-page="/Account/Register" asp-route-returnUrl="@Model.ReturnUrl">Daftar akun baru</a></p>
+    </main>
+</body>
+</html>

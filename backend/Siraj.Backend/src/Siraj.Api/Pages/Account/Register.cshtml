@@ -1,0 +1,45 @@
+@page
+@model Siraj.Api.Pages.Account.RegisterModel
+@{
+    ViewData["Title"] = "Daftar — SIRAJ";
+}
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"]</title>
+</head>
+<body>
+    <main>
+        <h1>Daftar Akun SIRAJ</h1>
+        @if (Model.RegistrationCompleted)
+        {
+            <p>Registrasi berhasil. Silakan periksa email Anda untuk mengonfirmasi akun sebelum masuk.</p>
+            <p><a asp-page="/Account/Login" asp-route-returnUrl="@Model.ReturnUrl">Kembali ke halaman masuk</a></p>
+        }
+        else
+        {
+            <div asp-validation-summary="ModelOnly"></div>
+            <form method="post" asp-route-returnUrl="@Model.ReturnUrl">
+                <div>
+                    <label asp-for="Input.Email">Email</label>
+                    <input asp-for="Input.Email" type="email" autocomplete="email" required />
+                    <span asp-validation-for="Input.Email"></span>
+                </div>
+                <div>
+                    <label asp-for="Input.Username">Username Profil (opsional)</label>
+                    <input asp-for="Input.Username" type="text" autocomplete="username" />
+                    <span asp-validation-for="Input.Username"></span>
+                </div>
+                <div>
+                    <label asp-for="Input.Password">Password</label>
+                    <input asp-for="Input.Password" type="password" autocomplete="new-password" required />
+                    <span asp-validation-for="Input.Password"></span>
+                </div>
+                <button type="submit">Daftar</button>
+            </form>
+        }
+    </main>
+</body>
+</html>
